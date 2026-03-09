@@ -1,0 +1,17 @@
+# Compiled code
+src/*.o
+src/*.so
+src/*.dll
+src/Makevars
+!src/Makevars.in
+
+# R package build artifacts
+*.Rcheck/
+*.tar.gz
+.Rproj.user/
+.Rhistory
+.RData
+.Rproj
+
+# macOS
+.DS_Store

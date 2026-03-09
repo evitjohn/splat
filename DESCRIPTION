@@ -1,0 +1,37 @@
+Package: splat
+Title: SPLAT - Single-Cell Copy Number Calling with Overlaps
+Version: 0.1.0
+Authors@R: c(
+    person("Evit", "John", email = "erjohn@mdanderson.org",
+           role = c("aut", "cre")),
+    person("Leah L.", "Weber", email = "lweber5@mdanderson.org",
+           role = "aut"),
+    person("Maxime", "Tarabichi", email = "maxime.tarabichi@ulb.be",
+           role = "aut"),
+    person("Peter", "Van Loo", email = "PVanLoo@mdanderson.org",
+           role = "aut")
+    )
+Description: Batch processing of tagmentation-based single-cell DNA
+    sequencing BAM files for copy number calling using the SPLAT method.
+    Extracts read-depth and fragment-overlap signals per cell, returning a
+    structured S3 object suitable for downstream copy number inference,
+    clustering, and visualisation.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+RoxygenNote: 7.3.2
+Depends:
+    R (>= 4.1.0)
+Imports:
+    Rcpp (>= 1.0.7),
+    parallel
+Suggests:
+    SummarizedExperiment,
+    GenomicRanges,
+    IRanges,
+    S4Vectors,
+    ggplot2,
+    testthat (>= 3.0.0)
+LinkingTo: Rcpp
+SystemRequirements: htslib (>= 1.10)
+NeedsCompilation: yes
