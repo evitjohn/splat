@@ -54,12 +54,29 @@ sp
 summary(sp)
 ```
 
-### HPC cluster (LSF)
+### HPC cluster (Snakemake)
 
 ```r
-splat_lsf_array(bams, outdir = "splat_run_01", genome = "hg38")
-# Submit: bsub < splat_run_01/submit_splat.sh
-# Collect: sp <- splat_collect("splat_run_01/rds/", genome = "hg38")
+# Set up Snakemake workflow from R
+splat_setup_snakemake(bams, outdir = "splat_run_01", genome = "hg38")
+```
+
+```bash
+cd splat_run_01
+
+# Local
+snakemake --cores 8
+
+# LSF
+snakemake --jobs 100 --cluster "bsub -q medium -n 1 -M 8000 -R 'rusage[mem=8000]' -o logs/{rule}.%J.out"
+
+# SLURM
+snakemake --jobs 100 --cluster "sbatch --mem=8G --time=04:00:00 -o logs/{rule}.%j.out"
+```
+
+```r
+# Collect CSVs into splat object
+sp <- splat_collect("splat_run_01/csv/", genome = "hg38")
 ```
 
 ## The `splat` object

@@ -1,0 +1,16 @@
+# splat Snakemake config
+# Edit for your project, or generate with splat_setup_snakemake() in R.
+
+# --- BAM inputs ---
+bam_manifest: "bam_manifest.txt"     # one BAM path per line
+
+# --- Processing parameters ---
+binsize: 500000      # bin size in bp
+mapq: 30             # minimum MAPQ
+max_isize: 1000      # maximum insert size
+tn5_trim: 10         # Tn5 trim bp from each fragment end (0 to disable)
+genome: "hg38"       # genome build label (stored in output metadata)
+
+# --- Paths ---
+csv_dir: "csv"                       # output directory for per-cell CSVs
+binary: "./splat_process"            # path to compiled binary

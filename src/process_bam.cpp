@@ -1,7 +1,6 @@
 #include <htslib/sam.h>
 #include <algorithm>
 #include <cmath>
-#include <Rcpp.h>
 #include "process_bam.h"
 
 

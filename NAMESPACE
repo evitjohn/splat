@@ -23,8 +23,8 @@ S3method(nbins, splat)
 export(cell_ids)
 S3method(cell_ids, splat)
 
-# ---- HPC ----
-export(splat_lsf_array)
+# ---- HPC / Snakemake ----
+export(splat_setup_snakemake)
 export(splat_collect)
 
 # ---- downstream ----
