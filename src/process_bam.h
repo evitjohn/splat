@@ -6,8 +6,6 @@
 #include <tuple>
 #include <htslib/sam.h>
 
-// ---- structures ------------------------------------------------------------
-
 struct Insert {
     int start;
     int end;
@@ -27,15 +25,10 @@ using ChromResult = std::tuple<
     int                    // chrlen
 >;
 
-// ---- function declarations -------------------------------------------------
-
 bool is_valid_read(bam1_t* b, int min_mapq, int max_isize);
-
 double compute_mean_length(const std::vector<Insert>& frags);
-
 std::pair<int,int> compute_insert_stats(const std::vector<Insert>& frags);
 
-// Process one chromosome given an already-open BAM file handle.
 ChromResult get_stats(std::string& chrom,
                       samFile* fp,
                       sam_hdr_t* hdr,

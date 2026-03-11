@@ -3,4 +3,9 @@
 ^\.Rhistory$
 ^\.RData$
 ^README\.Rmd$
+^README_DEV\.md$
 ^LICENSE\.md$
+^CMakeLists\.txt$
+^build$
+^workflow$
+^src/main\.cpp$

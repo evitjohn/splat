@@ -73,7 +73,6 @@ ChromResult get_stats(std::string& chrom,
                       int max_isize,
                       int tn5_trim)
 {
-    // Find chromosome length in header
     int chrlen = 0;
     for (int i = 0; i < hdr->n_targets; i++) {
         if (std::string(hdr->target_name[i]) == chrom) {
@@ -82,7 +81,6 @@ ChromResult get_stats(std::string& chrom,
         }
     }
     if (chrlen == 0) {
-        // Chromosome not found — return empty
         return {{}, {}, {}, {}, 0};
     }
 
@@ -95,7 +93,6 @@ ChromResult get_stats(std::string& chrom,
 
     hts_itr_t* iter = sam_itr_querys(idx, hdr, chrom.c_str());
     if (!iter) {
-        // Region not in index — return zeros
         std::vector<double> zero_d(nbins, NAN);
         return {bin_counts, std::vector<int>(nbins, 0),
                 std::vector<int>(nbins, 0), zero_d, chrlen};
@@ -126,7 +123,6 @@ ChromResult get_stats(std::string& chrom,
     bam_destroy1(b);
     hts_itr_destroy(iter);
 
-    // Compute overlap stats per bin
     std::vector<int> overlap_counts(nbins, 0);
     std::vector<int> max_overlaps(nbins, 0);
     std::vector<double> t_vec(nbins, 0.0);
@@ -136,7 +132,7 @@ ChromResult get_stats(std::string& chrom,
             t_vec[i] = NAN;
             continue;
         }
-        auto stats       = compute_insert_stats(Fragments[i]);
+        auto stats        = compute_insert_stats(Fragments[i]);
         overlap_counts[i] = stats.first;
         max_overlaps[i]   = stats.second;
         t_vec[i]          = compute_mean_length(Fragments[i]);

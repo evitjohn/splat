@@ -1,13 +1,14 @@
 """
 SPLAT Snakemake workflow
 ========================
-Processes single-cell BAM files into per-cell CSV files using the
-standalone splat_process binary (no R dependency at runtime).
+Processes single-cell BAM files → per-cell CSV files using the
+standalone splat_process binary. No R dependency at runtime.
 
 Setup:
-  1. Compile:  make
-  2. Create bam_manifest.txt (one BAM path per line) — or use splat_setup_snakemake() in R
-  3. Edit config.yml
+  1. Build binary:   mkdir build && cd build && cmake .. && make
+  2. Create bam_manifest.txt (one BAM path per line):
+       ls /path/to/bams/*.bam > bam_manifest.txt
+  3. Edit config.yml if defaults need changing
   4. Run:
        snakemake --cores 8                                                  # local
        snakemake --jobs 100 --cluster "bsub -q medium -n 1 -M 8000 ..."    # LSF
@@ -55,11 +56,11 @@ rule process_bam:
     output:
         csv="{csv_dir}/{sample}.csv"
     params:
+        binary    = config["build"] + "/splat_process",
         binsize   = config["binsize"],
         mapq      = config["mapq"],
         max_isize = config["max_isize"],
-        tn5_trim  = config["tn5_trim"],
-        binary    = config.get("binary", "./splat_process")
+        tn5_trim  = config["tn5_trim"]
     log:
         "logs/{sample}.log"
     shell:

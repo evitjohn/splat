@@ -5,7 +5,6 @@
 
 using namespace Rcpp;
 
-// Canonical human chromosomes
 static const std::vector<std::string> HUMAN_CHROMS = {
     "chr1",  "chr2",  "chr3",  "chr4",  "chr5",  "chr6",
     "chr7",  "chr8",  "chr9",  "chr10", "chr11", "chr12",
@@ -13,7 +12,6 @@ static const std::vector<std::string> HUMAN_CHROMS = {
     "chr19", "chr20", "chr21", "chr22", "chrX",  "chrY"
 };
 
-// Helper: convert C++ ChromResult to an R list for one chromosome
 static List chrom_to_list(const ChromResult& result, int binsize) {
     auto& bin_counts   = std::get<0>(result);
     auto& overlaps     = std::get<1>(result);
@@ -39,19 +37,6 @@ static List chrom_to_list(const ChromResult& result, int binsize) {
     );
 }
 
-
-//' Process a single BAM file across all canonical chromosomes
-//'
-//' Opens the BAM file and index once, iterates over chr1-22, chrX, chrY,
-//' and returns per-chromosome binned statistics.
-//'
-//' @param bam_file  Path to the BAM file (.bai index must exist).
-//' @param binsize   Bin width in bp.
-//' @param mapq      Minimum MAPQ.
-//' @param max_isize Maximum absolute insert size.
-//' @param tn5_trim  Bp to trim from each fragment end for Tn5 correction.
-//' @return Named list with one element per chromosome found.
-//' @keywords internal
 // [[Rcpp::export]]
 List process_bam_file(std::string bam_file,
                       int binsize,
@@ -59,11 +44,8 @@ List process_bam_file(std::string bam_file,
                       int max_isize,
                       int tn5_trim = 10) {
 
-    // --- open BAM, index, header ONCE ---
     samFile* fp = sam_open(bam_file.c_str(), "r");
-    if (!fp) {
-        stop("Cannot open BAM file: " + bam_file);
-    }
+    if (!fp) stop("Cannot open BAM file: " + bam_file);
 
     hts_idx_t* idx = sam_index_load(fp, bam_file.c_str());
     if (!idx) {
@@ -79,21 +61,16 @@ List process_bam_file(std::string bam_file,
         stop("Cannot read BAM header: " + bam_file);
     }
 
-    // --- loop chromosomes ---
     List result;
-
     for (const auto& chrom : HUMAN_CHROMS) {
         std::string chrom_str = chrom;
         ChromResult cr = get_stats(chrom_str, fp, hdr, idx,
                                    binsize, mapq, max_isize, tn5_trim);
-
-        // Only include chromosomes that were found
         if (std::get<0>(cr).size() > 0) {
             result[chrom] = chrom_to_list(cr, binsize);
         }
     }
 
-    // --- clean up ONCE ---
     sam_hdr_destroy(hdr);
     hts_idx_destroy(idx);
     sam_close(fp);

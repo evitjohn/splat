@@ -4,31 +4,14 @@ NULL
 
 #' Process a single BAM file and return binned statistics
 #'
-#' Scans a coordinate-sorted, indexed BAM file across all canonical human
-#' chromosomes (chr1-22, chrX, chrY) and computes per-bin read counts,
-#' pairwise overlaps, maximum overlap depth, and mean insert size.
-#'
-#' @param bam_file  Character. Path to the BAM file. A `.bai` index must
-#'   exist at `<bam_file>.bai`.
-#' @param binsize   Integer. Bin width in base pairs (default 500000).
+#' @param bam_file  Character. Path to the BAM file (`.bai` index must exist).
+#' @param binsize   Integer. Bin width in bp (default 500000).
 #' @param mapq      Integer. Minimum mapping quality (default 30).
 #' @param max_isize Integer. Maximum absolute insert size (default 1000).
-#' @param tn5_trim  Integer. Bp to trim from each fragment end for Tn5
-#'   correction (default 10). Set to 0 for non-Tn5 libraries.
+#' @param tn5_trim  Integer. Bp to trim from each fragment end (default 10).
 #'
-#' @return A named list, one element per chromosome found. Each element
-#'   contains: `bin_labels`, `read_counts`, `overlaps`, `max_overlaps`,
-#'   `mean_isize`, `chrlen`.
-#'
-#' @seealso [bam_to_df()] for converting to a data.frame, [splat_processBam()]
-#'   for batch processing.
-#'
-#' @examples
-#' \dontrun{
-#' res <- process_bam_r("sample.bam", binsize = 500000L, mapq = 30L)
-#' str(res[["chr1"]])
-#' }
-#'
+#' @return A named list, one element per chromosome found.
+#' @seealso [bam_to_df()], [splat_processBam()]
 #' @export
 process_bam_r <- function(bam_file,
                            binsize   = 500000L,
@@ -60,21 +43,9 @@ process_bam_r <- function(bam_file,
 
 #' Convert process_bam_r() output to a tidy data frame
 #'
-#' Flattens the nested per-chromosome list into a single data.frame with
-#' one row per bin.
-#'
 #' @param bam_result Named list returned by [process_bam_r()].
-#'
 #' @return A `data.frame` with columns: `chrom`, `bin_label`, `start`, `end`,
 #'   `read_counts`, `overlaps`, `max_overlaps`, `mean_isize`, `chrlen`.
-#'
-#' @examples
-#' \dontrun{
-#' res <- process_bam_r("sample.bam")
-#' df  <- bam_to_df(res)
-#' head(df)
-#' }
-#'
 #' @export
 bam_to_df <- function(bam_result) {
 

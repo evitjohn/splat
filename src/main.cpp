@@ -23,7 +23,7 @@ void print_usage(const char* prog) {
               << "  binsize    : Bin size in bp (e.g. 500000)\n"
               << "  mapq       : Minimum mapping quality (e.g. 30)\n"
               << "  max_isize  : Maximum insert size (e.g. 1000)\n"
-              << "  tn5_trim   : Tn5 trim in bp from each end (e.g. 10, 0 to disable)\n";
+              << "  tn5_trim   : Tn5 trim bp from each end (e.g. 10, 0 to disable)\n";
 }
 
 int main(int argc, char* argv[]) {
@@ -72,7 +72,6 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // header matching bam_to_df() output
     csv << "chrom,bin_label,start,end,read_counts,overlaps,max_overlaps,mean_isize,chrlen\n";
 
     int total_reads = 0;

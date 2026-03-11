@@ -1,17 +1,26 @@
-# Compiled code
+# CMake build
+build/
+
+# R compiled objects
 src/*.o
 src/*.so
 src/*.dll
 src/Makevars
 !src/Makevars.in
 
-# R package build artifacts
+# R package build
 *.Rcheck/
 *.tar.gz
 .Rproj.user/
 .Rhistory
 .RData
-.Rproj
+*.Rproj
+
+# Snakemake
+workflow/csv/
+workflow/logs/
+workflow/.snakemake/
+workflow/bam_manifest.txt
 
 # macOS
 .DS_Store
