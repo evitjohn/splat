@@ -8,6 +8,9 @@ export(bam_to_df)
 # batch (in-R)
 export(splat_processBam)
 
+# bias correction
+export(splat_BiasCorrection)
+
 # HPC collect
 export(splat_collect)
 

@@ -37,6 +37,10 @@ print.splat <- function(x, ...) {
               ncol(x$reads), format(nrow(x$reads), big.mark = ","),
               x$params$binsize / 1000))
   cat(sprintf("  genome : %s\n", x$params$genome %||% "not set"))
+  if (!is.null(x$reads_corrected)) {
+    n_use <- sum(x$bin_coords$use_bin, na.rm = TRUE)
+    cat(sprintf("  bias corrected: yes (%d usable bins)\n", n_use))
+  }
   invisible(x)
 }
 
@@ -66,6 +70,17 @@ summary.splat <- function(object, ...) {
                   max(is, na.rm = TRUE)))
     }
   }
+  if (!is.null(x$reads_corrected)) {
+    bc <- x$params$bias_correction
+    n_use <- sum(x$bin_coords$use_bin, na.rm = TRUE)
+    cat(sprintf("Bias corrected: yes (span=%.2f, %d usable bins)\n",
+                bc$span %||% NA, n_use))
+    if (!is.null(x$overlaps_corrected)) {
+      cat("  overlaps corrected: yes\n")
+    }
+  } else {
+    cat("Bias corrected: no\n")
+  }
   invisible(x)
 }
 
@@ -77,7 +92,7 @@ summary.splat <- function(object, ...) {
     j <- match(j, x$cell_meta$cell_id)
     if (any(is.na(j))) stop("Unknown cell_id(s) in subset.")
   }
-  new_splat(
+  out <- new_splat(
     reads = x$reads[i, j, drop = FALSE],
     overlaps = x$overlaps[i, j, drop = FALSE],
     max_overlaps = x$max_overlaps[i, j, drop = FALSE],
@@ -86,6 +101,12 @@ summary.splat <- function(object, ...) {
     cell_meta = x$cell_meta[j, , drop = FALSE],
     params = x$params
   )
+  # Carry over corrected matrices if present
+  if (!is.null(x$reads_corrected))
+    out$reads_corrected <- x$reads_corrected[i, j, drop = FALSE]
+  if (!is.null(x$overlaps_corrected))
+    out$overlaps_corrected <- x$overlaps_corrected[i, j, drop = FALSE]
+  out
 }
 
 #' @export

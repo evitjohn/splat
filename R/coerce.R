@@ -9,6 +9,14 @@ as_tidy <- function(x, cells = NULL, add_meta = TRUE) {
     read_counts = as.vector(x$reads), overlaps = as.vector(x$overlaps),
     max_overlaps = as.vector(x$max_overlaps),
     mean_isize = as.vector(x$mean_isize), stringsAsFactors = FALSE)
+  if (!is.null(x$reads_corrected))
+    df$reads_corrected <- as.vector(x$reads_corrected)
+  if (!is.null(x$overlaps_corrected))
+    df$overlaps_corrected <- as.vector(x$overlaps_corrected)
+  if ("gc_content" %in% names(x$bin_coords))
+    df$gc_content <- rep(x$bin_coords$gc_content, nc)
+  if ("use_bin" %in% names(x$bin_coords))
+    df$use_bin <- rep(x$bin_coords$use_bin, nc)
   if (add_meta) df <- merge(df, x$cell_meta, by = "cell_id", all.x = TRUE, sort = FALSE)
   df
 }
@@ -22,9 +30,12 @@ as_summarized_experiment <- function(x) {
                          paste0("'", miss, "'", collapse = ","), "))")
   gr <- GenomicRanges::GRanges(seqnames = x$bin_coords$chrom,
     ranges = IRanges::IRanges(start = x$bin_coords$start, end = x$bin_coords$end))
+  assays <- list(reads = x$reads, overlaps = x$overlaps,
+                 max_overlaps = x$max_overlaps, mean_isize = x$mean_isize)
+  if (!is.null(x$reads_corrected)) assays$reads_corrected <- x$reads_corrected
+  if (!is.null(x$overlaps_corrected)) assays$overlaps_corrected <- x$overlaps_corrected
   SummarizedExperiment::SummarizedExperiment(
-    assays = list(reads = x$reads, overlaps = x$overlaps,
-                  max_overlaps = x$max_overlaps, mean_isize = x$mean_isize),
-    rowRanges = gr, colData = S4Vectors::DataFrame(x$cell_meta),
+    assays = assays, rowRanges = gr,
+    colData = S4Vectors::DataFrame(x$cell_meta),
     metadata = x$params)
 }
