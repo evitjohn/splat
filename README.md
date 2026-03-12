@@ -1,8 +1,29 @@
 # splat
 
-**SPLAT** — a method to improve copy number calling for tagmentation-based single-cell DNA sequencing.
+**SPLAT** - a method to improve copy number calling for tagmentation-based single-cell DNA sequencing.
 
 SPLAT exploits the fact that in tagmentation-based scDNA-seq (no preamplification), fragments from *distinct* DNA copies can overlap but fragments from the *same* copy cannot. This pairwise overlap signal scales quadratically with copy number while read depth scales linearly, breaking the scaling ambiguity that plagues read-depth-only callers.
+
+## Pipeline overview
+
+```
+BAM files (1 per cell)
+        │
+        ▼
+  Step 1: splat_process / splat_processBam()     Signal extraction
+        │
+        ▼
+  Step 2+3: splat_BiasCorrection()               GC/mappability correction + depth normalisation
+        │
+        ▼
+  Step 3b: splat_VS()                            Freeman-Tukey variance stabilization
+        │
+        ▼
+  Step 4: Segmentation (dual-metric consensus CBS)
+        │
+        ▼
+  Step 5: SCCNO — copy number calling (Poisson / Negative Binomial)
+```
 
 ## Requirements
 
@@ -23,8 +44,8 @@ conda install -c bioconda htslib && conda install cmake snakemake
 ```
 
 ## Quick start
-
-### 1. Build the standalone binary
+### 1.A Processing Individual Cell/Bams using Snakemake
+#### 1.A.1 Build the standalone binary
 
 ```bash
 git clone https://github.com/evitjohn/splat.git
@@ -36,7 +57,7 @@ make
 
 This produces `build/splat_process`.
 
-### 2. Run the Snakemake workflow
+#### 1.A.2 Run the Snakemake workflow
 
 ```bash
 cd workflow
@@ -54,7 +75,7 @@ snakemake --jobs 100 --cluster "bsub -q medium -n 1 -M 8000 -R 'rusage[mem=8000]
 snakemake --jobs 100 --cluster "sbatch --mem=8G --time=04:00:00 -o logs/{rule}.%j.out"
 ```
 
-### 3. Collect results in R
+#### 1.A.3 Collect results in R
 
 ```r
 # Install the R package (one-time)
@@ -62,37 +83,26 @@ devtools::install_github("evitjohn/splat")
 
 library(splat)
 sp <- splat_collect("workflow/csv/", genome = "hg38")
-sp
-#> splat object: 832 cells x 6,188 bins (500 kb)
-#>   genome : hg38
 summary(sp)
 ```
-
-### 4. GC & mappability bias correction
-
-```r
-sp <- splat_BiasCorrection(sp)
-```
-
-### 5. Variance stabilization
-
-```r
-sp <- splat_VS(sp)
-sp
-#> splat object: 832 cells x 6,188 bins (500 kb)
-#>   genome : hg38
-#>   bias corrected: yes (5247 usable bins)
-#>   variance stabilized: yes
-```
-
-### Alternative: process entirely in R (no cmake/snakemake)
+### 1.B Batch Processing the Bams in R
 
 ```r
 library(splat)
 bams <- list.files("bams/", "\\.bam$", full.names = TRUE)
 sp   <- splat_processBam(bams, genome = "hg38", workers = 8)
-sp   <- splat_BiasCorrection(sp)
-sp   <- splat_VS(sp)
+```
+
+### 2. GC & mappability bias correction
+
+```r
+sp <- splat_BiasCorrection(sp)
+```
+
+### 3. Variance stabilization
+
+```r
+sp <- splat_VS(sp)
 ```
 
 ## The `splat` object
@@ -110,35 +120,6 @@ sp   <- splat_VS(sp)
 | `bin_coords` | data.frame | `chrom`, `start`, `end`, `chrlen`, `gc_content`, `mappability`, `use_bin`, ... |
 | `cell_meta` | data.frame | `cell_id`, QC stats |
 | `params` | list | Run parameters |
-
-```r
-sp_clean <- filter_cells(sp, min_reads = 50000)
-tidy_df  <- as_tidy(sp)
-se       <- as_summarized_experiment(sp)
-sp[, 1:10]
-sp[sp$bin_coords$chrom == "chr7", ]
-```
-
-## Pipeline overview
-
-```
-BAM files (1 per cell)
-        │
-        ▼
-  Step 1: splat_process / splat_processBam()     Signal extraction
-        │
-        ▼
-  Step 2+3: splat_BiasCorrection()               GC/mappability correction + depth normalisation
-        │
-        ▼
-  Step 3b: splat_VS()                             Freeman-Tukey variance stabilization
-        │
-        ▼
-  Step 4: Segmentation (dual-metric consensus CBS)
-        │
-        ▼
-  Step 5: SCCNO — copy number calling (Poisson / Negative Binomial)
-```
 
 ## Repository structure
 
@@ -176,13 +157,12 @@ splat/
 │   ├── hg38_500kb_gc_map.rds
 │   ├── hg38_100kb_gc_map.rds   # ... etc for hg38/hg19 × 100/250/500/1000 kb
 │   └── ...
-├── README.md
-└── README_DEV.md               # detailed dev reference
+└── README.md                   # this file
 ```
 
 ## Citation
 
-Weber, L.L., Tarabichi, M. & Van Loo, P. SPLAT: a method to improve copy number calling for tagmentation-based single-cell DNA sequencing. *In preparation.*
+SPLAT: a method to improve copy number calling for tagmentation-based single-cell DNA sequencing. *In preparation.*
 
 ## License
 
