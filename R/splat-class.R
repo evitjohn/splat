@@ -41,6 +41,9 @@ print.splat <- function(x, ...) {
     n_use <- sum(x$bin_coords$use_bin, na.rm = TRUE)
     cat(sprintf("  bias corrected: yes (%d usable bins)\n", n_use))
   }
+  if (!is.null(x$reads_vst)) {
+    cat("  variance stabilized: yes\n")
+  }
   invisible(x)
 }
 
@@ -81,6 +84,9 @@ summary.splat <- function(object, ...) {
   } else {
     cat("Bias corrected: no\n")
   }
+  if (!is.null(x$reads_vst)) {
+    cat("Variance stabilized: yes (Freeman-Tukey)\n")
+  }
   invisible(x)
 }
 
@@ -106,6 +112,11 @@ summary.splat <- function(object, ...) {
     out$reads_corrected <- x$reads_corrected[i, j, drop = FALSE]
   if (!is.null(x$overlaps_corrected))
     out$overlaps_corrected <- x$overlaps_corrected[i, j, drop = FALSE]
+  # Carry over VST matrices if present
+  if (!is.null(x$reads_vst))
+    out$reads_vst <- x$reads_vst[i, j, drop = FALSE]
+  if (!is.null(x$overlaps_vst))
+    out$overlaps_vst <- x$overlaps_vst[i, j, drop = FALSE]
   out
 }
 

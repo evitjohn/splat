@@ -11,6 +11,9 @@ export(splat_processBam)
 # bias correction
 export(splat_BiasCorrection)
 
+# variance stabilization
+export(splat_VS)
+
 # HPC collect
 export(splat_collect)
 

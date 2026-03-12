@@ -72,10 +72,17 @@ summary(sp)
 
 ```r
 sp <- splat_BiasCorrection(sp)
+```
+
+### 5. Variance stabilization
+
+```r
+sp <- splat_VS(sp)
 sp
 #> splat object: 832 cells x 6,188 bins (500 kb)
 #>   genome : hg38
 #>   bias corrected: yes (5247 usable bins)
+#>   variance stabilized: yes
 ```
 
 ### Alternative: process entirely in R (no cmake/snakemake)
@@ -85,6 +92,7 @@ library(splat)
 bams <- list.files("bams/", "\\.bam$", full.names = TRUE)
 sp   <- splat_processBam(bams, genome = "hg38", workers = 8)
 sp   <- splat_BiasCorrection(sp)
+sp   <- splat_VS(sp)
 ```
 
 ## The `splat` object
@@ -97,6 +105,8 @@ sp   <- splat_BiasCorrection(sp)
 | `mean_isize` | matrix (bins × cells) | Mean insert size per bin |
 | `reads_corrected` | matrix (bins × cells) | GC-corrected reads (after `splat_BiasCorrection`) |
 | `overlaps_corrected` | matrix (bins × cells) | GC-corrected overlaps (after `splat_BiasCorrection`) |
+| `reads_vst` | matrix (bins × cells) | Variance-stabilized reads (after `splat_VS`) |
+| `overlaps_vst` | matrix (bins × cells) | Variance-stabilized overlaps (after `splat_VS`) |
 | `bin_coords` | data.frame | `chrom`, `start`, `end`, `chrlen`, `gc_content`, `mappability`, `use_bin`, ... |
 | `cell_meta` | data.frame | `cell_id`, QC stats |
 | `params` | list | Run parameters |
@@ -121,6 +131,9 @@ BAM files (1 per cell)
   Step 2+3: splat_BiasCorrection()               GC/mappability correction + depth normalisation
         │
         ▼
+  Step 3b: splat_VS()                             Freeman-Tukey variance stabilization
+        │
+        ▼
   Step 4: Segmentation (dual-metric consensus CBS)
         │
         ▼
@@ -131,20 +144,40 @@ BAM files (1 per cell)
 
 ```
 splat/
-├── CMakeLists.txt          # builds standalone splat_process binary
-├── src/
-│   ├── process_bam.cpp     # core C++ logic (pure, no R dependency)
-│   ├── process_bam.h
-│   ├── main.cpp            # standalone CLI entry point
-│   ├── process_bam_rcpp.cpp  # Rcpp wrapper (R package only)
-│   └── RcppExports.cpp
-├── workflow/
-│   ├── Snakefile           # one rule per cell → CSV
-│   └── config.yml          # parameters + paths
-├── R/                      # R package
-├── configure               # htslib detection for R CMD INSTALL
+├── CMakeLists.txt              # builds standalone splat_process binary
+├── configure                   # htslib detection for R CMD INSTALL
 ├── DESCRIPTION
-└── NAMESPACE
+├── NAMESPACE
+├── src/
+│   ├── process_bam.cpp         # core C++ logic (pure, no R dependency)
+│   ├── process_bam.h
+│   ├── main.cpp                # standalone CLI entry point
+│   ├── process_bam_rcpp.cpp    # Rcpp wrapper (R package only)
+│   ├── RcppExports.cpp
+│   └── Makevars.in             # R build template (excludes main.cpp)
+├── R/
+│   ├── process_bam.R           # process_bam_r(), bam_to_df()
+│   ├── splat_processBam.R      # splat_processBam() — batch via mclapply
+│   ├── splat-class.R           # S3 class: new_splat, print, summary, [
+│   ├── bias_correction.R       # splat_BiasCorrection()
+│   ├── gc_content.R            # GC reference loading (internal)
+│   ├── correct_gc.R            # per-cell LOESS correction (internal)
+│   ├── variance_stabilize.R    # splat_VS() — Freeman-Tukey
+│   ├── hpc.R                   # splat_collect()
+│   ├── coerce.R                # as_tidy(), as_summarized_experiment()
+│   ├── utils.R                 # filter_cells()
+│   └── RcppExports.R
+├── workflow/
+│   ├── Snakefile               # one rule per cell → CSV
+│   └── config.yml              # parameters + paths
+├── data-raw/
+│   └── build_gc_references.R   # generates pre-computed GC/map/blacklist RDS
+├── inst/extdata/               # pre-computed reference files
+│   ├── hg38_500kb_gc_map.rds
+│   ├── hg38_100kb_gc_map.rds   # ... etc for hg38/hg19 × 100/250/500/1000 kb
+│   └── ...
+├── README.md
+└── README_DEV.md               # detailed dev reference
 ```
 
 ## Citation
