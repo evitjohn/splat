@@ -1,0 +1,11 @@
+# Pre-computed GC/mappability/blacklist references
+#
+# Place .rds files here, named as: {genome}_{binsize}kb_gc_map.rds
+# e.g.:  hg38_500kb_gc_map.rds
+#        hg19_100kb_gc_map.rds
+#
+# Generate with: Rscript data-raw/build_gc_references.R
+# Or download from: https://github.com/evitjohn/splat/releases
+#
+# If no matching reference is found, splat_BiasCorrection() falls back
+# to computing GC from BSgenome (mappability/blacklist not available).
