@@ -68,12 +68,23 @@ sp
 summary(sp)
 ```
 
+### 4. GC & mappability bias correction
+
+```r
+sp <- splat_BiasCorrection(sp)
+sp
+#> splat object: 832 cells x 6,188 bins (500 kb)
+#>   genome : hg38
+#>   bias corrected: yes (5247 usable bins)
+```
+
 ### Alternative: process entirely in R (no cmake/snakemake)
 
 ```r
 library(splat)
 bams <- list.files("bams/", "\\.bam$", full.names = TRUE)
 sp   <- splat_processBam(bams, genome = "hg38", workers = 8)
+sp   <- splat_BiasCorrection(sp)
 ```
 
 ## The `splat` object
@@ -84,7 +95,9 @@ sp   <- splat_processBam(bams, genome = "hg38", workers = 8)
 | `overlaps` | matrix (bins × cells) | Pairwise overlap counts |
 | `max_overlaps` | matrix (bins × cells) | Peak overlap depth |
 | `mean_isize` | matrix (bins × cells) | Mean insert size per bin |
-| `bin_coords` | data.frame | `chrom`, `start`, `end`, `chrlen` |
+| `reads_corrected` | matrix (bins × cells) | GC-corrected reads (after `splat_BiasCorrection`) |
+| `overlaps_corrected` | matrix (bins × cells) | GC-corrected overlaps (after `splat_BiasCorrection`) |
+| `bin_coords` | data.frame | `chrom`, `start`, `end`, `chrlen`, `gc_content`, `mappability`, `use_bin`, ... |
 | `cell_meta` | data.frame | `cell_id`, QC stats |
 | `params` | list | Run parameters |
 
@@ -102,13 +115,10 @@ sp[sp$bin_coords$chrom == "chr7", ]
 BAM files (1 per cell)
         │
         ▼
-  Step 1: splat_process / splat_processBam()   Signal extraction
+  Step 1: splat_process / splat_processBam()     Signal extraction
         │
         ▼
-  Step 2: GC & mappability correction
-        │
-        ▼
-  Step 3: Depth normalisation
+  Step 2+3: splat_BiasCorrection()               GC/mappability correction + depth normalisation
         │
         ▼
   Step 4: Segmentation (dual-metric consensus CBS)
