@@ -44,6 +44,20 @@ print.splat <- function(x, ...) {
   if (!is.null(x$reads_vst)) {
     cat("  variance stabilized: yes\n")
   }
+  if (!is.null(x$segment_id)) {
+    n_seg_cells <- sum(!vapply(x$segments, is.null, logical(1L)))
+    cat(sprintf("  segmented: yes (%d cells)\n", n_seg_cells))
+  }
+  if (!is.null(x$copy_number)) {
+    n_cn_cells <- sum(!vapply(x$cn_calls, is.null, logical(1L)))
+    sccno_p    <- x$params$sccno
+    model_str  <- if (!is.null(sccno_p))
+      paste0(sccno_p$model, if (!sccno_p$use_kappa) ", kappa=0" else "")
+    else ""
+    cat(sprintf("  CN called: yes (%d cells%s)\n",
+                n_cn_cells,
+                if (nchar(model_str) > 0) paste0(" | ", model_str) else ""))
+  }
   invisible(x)
 }
 
@@ -117,9 +131,22 @@ summary.splat <- function(object, ...) {
     out$reads_vst <- x$reads_vst[i, j, drop = FALSE]
   if (!is.null(x$overlaps_vst))
     out$overlaps_vst <- x$overlaps_vst[i, j, drop = FALSE]
+  # Carry over segmentation results if present
+  if (!is.null(x$segment_id))
+    out$segment_id <- x$segment_id[i, j, drop = FALSE]
+  if (!is.null(x$segments)) {
+    kept_cells <- x$cell_meta$cell_id[j]
+    out$segments <- x$segments[intersect(names(x$segments), kept_cells)]
+  }
+  # Carry over copy number results if present
+  if (!is.null(x$copy_number))
+    out$copy_number <- x$copy_number[i, j, drop = FALSE]
+  if (!is.null(x$cn_calls)) {
+    kept_cells <- x$cell_meta$cell_id[j]
+    out$cn_calls <- x$cn_calls[intersect(names(x$cn_calls), kept_cells)]
+  }
   out
 }
-
 #' @export
 ncells <- function(x) UseMethod("ncells")
 #' @export

@@ -26,6 +26,8 @@ Imports:
     Rcpp (>= 1.0.7),
     parallel
 Suggests:
+    DNAcopy,
+    patchwork,
     SummarizedExperiment,
     GenomicRanges,
     IRanges,
