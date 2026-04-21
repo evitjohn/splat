@@ -43,9 +43,20 @@ process_bam_r <- function(bam_file,
 
 #' Convert process_bam_r() output to a tidy data frame
 #'
+#' Columns:
+#'   chrom, bin_label, start, end,
+#'   read_counts, overlaps, max_overlaps,
+#'   mean_fragment_length,   # E[t]        per bin — replaces mean_isize
+#'   t_eff,                  # E[t²]/E[t]  per bin — use this in SPLAT model
+#'   chrlen
+#'
+#' mean_fragment_length is the mean trimmed fragment length per bin.
+#' t_eff is the overlap-corrected effective t: E[t²]/E[t].
+#' For the SPLAT overlap likelihood, always use t_eff, not mean_fragment_length.
+#' For equal-length fragments they are identical; for variable lengths t_eff > mean.
+#'
 #' @param bam_result Named list returned by [process_bam_r()].
-#' @return A `data.frame` with columns: `chrom`, `bin_label`, `start`, `end`,
-#'   `read_counts`, `overlaps`, `max_overlaps`, `mean_isize`, `chrlen`.
+#' @return A `data.frame`.
 #' @export
 bam_to_df <- function(bam_result) {
 
@@ -54,16 +65,17 @@ bam_to_df <- function(bam_result) {
     coords <- do.call(rbind, strsplit(x$bin_labels, ":", fixed = TRUE))
 
     data.frame(
-      chrom        = chrom,
-      bin_label    = x$bin_labels,
-      start        = as.integer(coords[, 1]),
-      end          = as.integer(coords[, 2]),
-      read_counts  = x$read_counts,
-      overlaps     = x$overlaps,
-      max_overlaps = x$max_overlaps,
-      mean_isize   = x$mean_isize,
-      chrlen       = x$chrlen,
-      stringsAsFactors = FALSE
+      chrom                = chrom,
+      bin_label            = x$bin_labels,
+      start                = as.integer(coords[, 1]),
+      end                  = as.integer(coords[, 2]),
+      read_counts          = x$read_counts,
+      overlaps             = x$overlaps,
+      max_overlaps         = x$max_overlaps,
+      mean_fragment_length = x$mean_fragment_length,  # renamed from mean_isize
+      t_eff                = x$t_eff,                 # new: E[t²]/E[t]
+      chrlen               = x$chrlen,
+      stringsAsFactors     = FALSE
     )
   })
 

@@ -16,17 +16,31 @@ struct Event {
     bool is_start;
 };
 
-// Per-chromosome result: read_counts, overlaps, max_overlaps, mean_isize, chrlen
+// Per-bin fragment length statistics.
+// mean_fragment_length = E[t]       = mean(frag.end - frag.start)
+// t_eff                = E[t²]/E[t] = overlap-corrected effective t
+//
+// E[t²]/E[t] is the correct parameter for the SPLAT overlap model when
+// fragment lengths are variable. For fixed-length fragments E[t²]/E[t] = E[t].
+// For right-skewed distributions (typical DLP+), E[t²]/E[t] > E[t].
+struct FragStats {
+    double mean_fragment_length;  // E[t]        — replaces mean_isize
+    double t_eff;                 // E[t²] / E[t] — use this in the model
+};
+
+// Per-chromosome result: read_counts, overlaps, max_overlaps,
+//                        mean_fragment_length, t_eff, chrlen
 using ChromResult = std::tuple<
     std::vector<int>,      // read_counts
     std::vector<int>,      // overlaps
     std::vector<int>,      // max_overlaps
-    std::vector<double>,   // mean_isize
+    std::vector<double>,   // mean_fragment_length  (was: mean_isize)
+    std::vector<double>,   // t_eff                 (new)
     int                    // chrlen
 >;
 
 bool is_valid_read(bam1_t* b, int min_mapq, int max_isize);
-double compute_mean_length(const std::vector<Insert>& frags);
+FragStats compute_frag_stats(const std::vector<Insert>& frags);
 std::pair<int,int> compute_insert_stats(const std::vector<Insert>& frags);
 
 ChromResult get_stats(std::string& chrom,
