@@ -34,6 +34,6 @@ Suggests:
     S4Vectors,
     ggplot2,
     testthat (>= 3.0.0)
-LinkingTo: Rcpp
-SystemRequirements: htslib (>= 1.10)
+LinkingTo: Rcpp, Rhtslib
+SystemRequirements: htslib (>= 1.10) or Bioconductor package Rhtslib, C++17
 NeedsCompilation: yes

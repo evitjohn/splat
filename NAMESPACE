@@ -21,6 +21,15 @@ export(splat_plot_cell)
 # copy number calling
 export(splat_sccno)
 
+# copy number plotting
+export(splat_plot_cn_genome)
+export(splat_plot_cn_chromosome)
+export(splat_plot_cn_convergence)
+export(splat_plot_cn_diagnostics)
+export(splat_plot_cn_residuals)
+export(splat_plot_cn_lambda)
+export(splat_plot_cn_uncertainty)
+
 # HPC collect
 export(splat_collect)
 

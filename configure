@@ -8,9 +8,6 @@ note()     { echo "splat configure: $*"; }
 warn()     { echo "splat configure WARNING: $*" >&2; }
 have_cmd() { command -v "$1" >/dev/null 2>&1; }
 
-RHTSLIB_INCLUDE=$(${R_HOME}/bin/Rscript --vanilla -e \
-    "cat(system.file('include', package='Rhtslib'))" 2>/dev/null || true)
-
 PKG_CPPFLAGS=""
 PKG_LIBS=""
 
@@ -19,6 +16,10 @@ if have_cmd pkg-config && pkg-config --exists htslib 2>/dev/null; then
     note "found htslib via pkg-config"
     PKG_CPPFLAGS=$(pkg-config --cflags htslib)
     PKG_LIBS=$(pkg-config --libs htslib)
+    libdir=$(pkg-config --variable=libdir htslib 2>/dev/null || true)
+    if [ -n "$libdir" ]; then
+        PKG_LIBS="$PKG_LIBS -Wl,-rpath,$libdir"
+    fi
 fi
 
 # 2. HTSLIB_INCLUDE / HTSLIB_LIBS env vars
@@ -26,6 +27,11 @@ if [ -z "$PKG_LIBS" ] && [ -n "$HTSLIB_LIBS" ]; then
     note "using HTSLIB_LIBS from environment: $HTSLIB_LIBS"
     PKG_CPPFLAGS="${HTSLIB_INCLUDE:+-I$HTSLIB_INCLUDE}"
     PKG_LIBS="$HTSLIB_LIBS"
+    if [ -n "$HTSLIB_LIBDIR" ]; then
+        PKG_LIBS="$PKG_LIBS -Wl,-rpath,$HTSLIB_LIBDIR"
+    else
+        warn "HTSLIB_LIBS set without HTSLIB_LIBDIR -- no rpath added; ensure the loader can find libhts at runtime."
+    fi
 fi
 
 # 3. Common prefix paths
@@ -60,15 +66,25 @@ if [ -z "$PKG_LIBS" ]; then
     done
 fi
 
-# 4. Rhtslib fallback
+# 4. Rhtslib fallback -- ask Rhtslib itself for working flags, don't guess.
 if [ -z "$PKG_LIBS" ]; then
-    warn "htslib not found. Falling back to Rhtslib + bare -lhts."
-    PKG_CPPFLAGS="-I${RHTSLIB_INCLUDE}"
-    PKG_LIBS="-lhts"
-fi
+    RHTSLIB_CFLAGS=$(${R_HOME}/bin/Rscript --vanilla -e \
+        "if (requireNamespace('Rhtslib', quietly=TRUE)) cat(Rhtslib::pkgconfig('PKG_CPPFLAGS'))" \
+        2>/dev/null || true)
+    RHTSLIB_LDFLAGS=$(${R_HOME}/bin/Rscript --vanilla -e \
+        "if (requireNamespace('Rhtslib', quietly=TRUE)) cat(Rhtslib::pkgconfig('PKG_LIBS'))" \
+        2>/dev/null || true)
 
-if [ -n "$RHTSLIB_INCLUDE" ]; then
-    PKG_CPPFLAGS="$PKG_CPPFLAGS -I${RHTSLIB_INCLUDE}"
+    if [ -n "$RHTSLIB_LDFLAGS" ]; then
+        note "no system/pkg-config htslib found -- falling back to Rhtslib's bundled htslib"
+        PKG_CPPFLAGS="$RHTSLIB_CFLAGS"
+        PKG_LIBS="$RHTSLIB_LDFLAGS"
+    else
+        warn "No htslib found (pkg-config, HTSLIB_LIBS, common prefixes) and the 'Rhtslib' R package is not installed."
+        warn "Install it with: Rscript -e \"BiocManager::install('Rhtslib')\""
+        warn "or point at a build with: HTSLIB_LIBS=... HTSLIB_INCLUDE=... ./configure"
+        exit 1
+    fi
 fi
 
 note "PKG_CPPFLAGS = $PKG_CPPFLAGS"
