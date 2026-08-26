@@ -24,3 +24,6 @@ workflow/bam_manifest.txt
 
 # macOS
 .DS_Store
+src/*.o
+src/*.so
+src/*.dll

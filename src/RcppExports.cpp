@@ -28,9 +28,29 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// cross_cell_overlaps
+List cross_cell_overlaps(std::string bam_a, std::string bam_b, int binsize, int mapq, int max_isize, int tn5_trim, int min_fragment_length, int max_fragment_length, CharacterVector chroms);
+RcppExport SEXP _splat_cross_cell_overlaps(SEXP bam_aSEXP, SEXP bam_bSEXP, SEXP binsizeSEXP, SEXP mapqSEXP, SEXP max_isizeSEXP, SEXP tn5_trimSEXP, SEXP min_fragment_lengthSEXP, SEXP max_fragment_lengthSEXP, SEXP chromsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< std::string >::type bam_a(bam_aSEXP);
+    Rcpp::traits::input_parameter< std::string >::type bam_b(bam_bSEXP);
+    Rcpp::traits::input_parameter< int >::type binsize(binsizeSEXP);
+    Rcpp::traits::input_parameter< int >::type mapq(mapqSEXP);
+    Rcpp::traits::input_parameter< int >::type max_isize(max_isizeSEXP);
+    Rcpp::traits::input_parameter< int >::type tn5_trim(tn5_trimSEXP);
+    Rcpp::traits::input_parameter< int >::type min_fragment_length(min_fragment_lengthSEXP);
+    Rcpp::traits::input_parameter< int >::type max_fragment_length(max_fragment_lengthSEXP);
+    Rcpp::traits::input_parameter< CharacterVector >::type chroms(chromsSEXP);
+    rcpp_result_gen = Rcpp::wrap(cross_cell_overlaps(bam_a, bam_b, binsize, mapq, max_isize, tn5_trim, min_fragment_length, max_fragment_length, chroms));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_splat_process_bam_file", (DL_FUNC) &_splat_process_bam_file, 8},
+    {"_splat_cross_cell_overlaps", (DL_FUNC) &_splat_cross_cell_overlaps, 9},
     {NULL, NULL, 0}
 };
 
