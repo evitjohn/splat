@@ -11,8 +11,8 @@ Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
 // process_bam_file
-List process_bam_file(std::string bam_file, int binsize, int mapq, int max_isize, int tn5_trim, int min_fragment_length, int max_fragment_length, CharacterVector chroms);
-RcppExport SEXP _splat_process_bam_file(SEXP bam_fileSEXP, SEXP binsizeSEXP, SEXP mapqSEXP, SEXP max_isizeSEXP, SEXP tn5_trimSEXP, SEXP min_fragment_lengthSEXP, SEXP max_fragment_lengthSEXP, SEXP chromsSEXP) {
+List process_bam_file(std::string bam_file, int binsize, int mapq, int max_isize, int tn5_trim, int min_fragment_length, int max_fragment_length, CharacterVector chroms, int mate_mapq, int pair_window, int near_dup_window, bool near_dup_filter);
+RcppExport SEXP _splat_process_bam_file(SEXP bam_fileSEXP, SEXP binsizeSEXP, SEXP mapqSEXP, SEXP max_isizeSEXP, SEXP tn5_trimSEXP, SEXP min_fragment_lengthSEXP, SEXP max_fragment_lengthSEXP, SEXP chromsSEXP, SEXP mate_mapqSEXP, SEXP pair_windowSEXP, SEXP near_dup_windowSEXP, SEXP near_dup_filterSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -24,13 +24,17 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type min_fragment_length(min_fragment_lengthSEXP);
     Rcpp::traits::input_parameter< int >::type max_fragment_length(max_fragment_lengthSEXP);
     Rcpp::traits::input_parameter< CharacterVector >::type chroms(chromsSEXP);
-    rcpp_result_gen = Rcpp::wrap(process_bam_file(bam_file, binsize, mapq, max_isize, tn5_trim, min_fragment_length, max_fragment_length, chroms));
+    Rcpp::traits::input_parameter< int >::type mate_mapq(mate_mapqSEXP);
+    Rcpp::traits::input_parameter< int >::type pair_window(pair_windowSEXP);
+    Rcpp::traits::input_parameter< int >::type near_dup_window(near_dup_windowSEXP);
+    Rcpp::traits::input_parameter< bool >::type near_dup_filter(near_dup_filterSEXP);
+    rcpp_result_gen = Rcpp::wrap(process_bam_file(bam_file, binsize, mapq, max_isize, tn5_trim, min_fragment_length, max_fragment_length, chroms, mate_mapq, pair_window, near_dup_window, near_dup_filter));
     return rcpp_result_gen;
 END_RCPP
 }
 // cross_cell_overlaps
-List cross_cell_overlaps(std::string bam_a, std::string bam_b, int binsize, int mapq, int max_isize, int tn5_trim, int min_fragment_length, int max_fragment_length, CharacterVector chroms);
-RcppExport SEXP _splat_cross_cell_overlaps(SEXP bam_aSEXP, SEXP bam_bSEXP, SEXP binsizeSEXP, SEXP mapqSEXP, SEXP max_isizeSEXP, SEXP tn5_trimSEXP, SEXP min_fragment_lengthSEXP, SEXP max_fragment_lengthSEXP, SEXP chromsSEXP) {
+List cross_cell_overlaps(std::string bam_a, std::string bam_b, int binsize, int mapq, int max_isize, int tn5_trim, int min_fragment_length, int max_fragment_length, CharacterVector chroms, int mate_mapq, int pair_window, int near_dup_window, bool near_dup_filter);
+RcppExport SEXP _splat_cross_cell_overlaps(SEXP bam_aSEXP, SEXP bam_bSEXP, SEXP binsizeSEXP, SEXP mapqSEXP, SEXP max_isizeSEXP, SEXP tn5_trimSEXP, SEXP min_fragment_lengthSEXP, SEXP max_fragment_lengthSEXP, SEXP chromsSEXP, SEXP mate_mapqSEXP, SEXP pair_windowSEXP, SEXP near_dup_windowSEXP, SEXP near_dup_filterSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -43,14 +47,41 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type min_fragment_length(min_fragment_lengthSEXP);
     Rcpp::traits::input_parameter< int >::type max_fragment_length(max_fragment_lengthSEXP);
     Rcpp::traits::input_parameter< CharacterVector >::type chroms(chromsSEXP);
-    rcpp_result_gen = Rcpp::wrap(cross_cell_overlaps(bam_a, bam_b, binsize, mapq, max_isize, tn5_trim, min_fragment_length, max_fragment_length, chroms));
+    Rcpp::traits::input_parameter< int >::type mate_mapq(mate_mapqSEXP);
+    Rcpp::traits::input_parameter< int >::type pair_window(pair_windowSEXP);
+    Rcpp::traits::input_parameter< int >::type near_dup_window(near_dup_windowSEXP);
+    Rcpp::traits::input_parameter< bool >::type near_dup_filter(near_dup_filterSEXP);
+    rcpp_result_gen = Rcpp::wrap(cross_cell_overlaps(bam_a, bam_b, binsize, mapq, max_isize, tn5_trim, min_fragment_length, max_fragment_length, chroms, mate_mapq, pair_window, near_dup_window, near_dup_filter));
+    return rcpp_result_gen;
+END_RCPP
+}
+// pooled_cross_overlaps
+List pooled_cross_overlaps(CharacterVector bam_files, int binsize, int mapq, int max_isize, int tn5_trim, int min_fragment_length, int max_fragment_length, CharacterVector chroms, int mate_mapq, int pair_window, int near_dup_window, bool near_dup_filter);
+RcppExport SEXP _splat_pooled_cross_overlaps(SEXP bam_filesSEXP, SEXP binsizeSEXP, SEXP mapqSEXP, SEXP max_isizeSEXP, SEXP tn5_trimSEXP, SEXP min_fragment_lengthSEXP, SEXP max_fragment_lengthSEXP, SEXP chromsSEXP, SEXP mate_mapqSEXP, SEXP pair_windowSEXP, SEXP near_dup_windowSEXP, SEXP near_dup_filterSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< CharacterVector >::type bam_files(bam_filesSEXP);
+    Rcpp::traits::input_parameter< int >::type binsize(binsizeSEXP);
+    Rcpp::traits::input_parameter< int >::type mapq(mapqSEXP);
+    Rcpp::traits::input_parameter< int >::type max_isize(max_isizeSEXP);
+    Rcpp::traits::input_parameter< int >::type tn5_trim(tn5_trimSEXP);
+    Rcpp::traits::input_parameter< int >::type min_fragment_length(min_fragment_lengthSEXP);
+    Rcpp::traits::input_parameter< int >::type max_fragment_length(max_fragment_lengthSEXP);
+    Rcpp::traits::input_parameter< CharacterVector >::type chroms(chromsSEXP);
+    Rcpp::traits::input_parameter< int >::type mate_mapq(mate_mapqSEXP);
+    Rcpp::traits::input_parameter< int >::type pair_window(pair_windowSEXP);
+    Rcpp::traits::input_parameter< int >::type near_dup_window(near_dup_windowSEXP);
+    Rcpp::traits::input_parameter< bool >::type near_dup_filter(near_dup_filterSEXP);
+    rcpp_result_gen = Rcpp::wrap(pooled_cross_overlaps(bam_files, binsize, mapq, max_isize, tn5_trim, min_fragment_length, max_fragment_length, chroms, mate_mapq, pair_window, near_dup_window, near_dup_filter));
     return rcpp_result_gen;
 END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
-    {"_splat_process_bam_file", (DL_FUNC) &_splat_process_bam_file, 8},
-    {"_splat_cross_cell_overlaps", (DL_FUNC) &_splat_cross_cell_overlaps, 9},
+    {"_splat_process_bam_file", (DL_FUNC) &_splat_process_bam_file, 12},
+    {"_splat_cross_cell_overlaps", (DL_FUNC) &_splat_cross_cell_overlaps, 13},
+    {"_splat_pooled_cross_overlaps", (DL_FUNC) &_splat_pooled_cross_overlaps, 12},
     {NULL, NULL, 0}
 };
 

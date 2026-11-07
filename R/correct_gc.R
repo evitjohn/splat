@@ -19,6 +19,7 @@
 #' @return Numeric vector of GC-corrected counts (ratio scale, median = 1
 #'   for usable bins). NA for bins that cannot be corrected.
 #' @keywords internal
+#' @noRd
 .correct_gc_vector <- function(counts, gc, use_bin,
                                 span = 0.3, min_bins = 100L) {
 

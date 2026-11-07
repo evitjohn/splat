@@ -1,6 +1,6 @@
 Package: splat
-Title: SPLAT - Single-Cell Copy Number Calling with Overlaps
-Version: 0.2.1
+Title: Absolute Single-Cell Copy Number from Fragment Overlaps
+Version: 0.4.0
 Authors@R: c(
     person("Evit", "John", email = "erjohn@mdanderson.org",
            role = c("aut", "cre")),
@@ -11,29 +11,42 @@ Authors@R: c(
     person("Peter", "Van Loo", email = "PVanLoo@mdanderson.org",
            role = "aut")
     )
-Description: Batch processing of tagmentation-based single-cell DNA
-    sequencing BAM files for copy number calling using the SPLAT method.
-    Extracts read-depth and fragment-overlap signals per cell, returning a
-    structured S3 object suitable for downstream copy number inference,
-    clustering, and visualisation.
+Description: Copy number calling for tagmentation-based single-cell DNA
+    sequencing. In amplification-free libraries, fragments from the same DNA
+    copy cannot overlap, so the overlap rate among a cell's fragments measures
+    the number of copies independently of read depth. splat extracts fragment
+    and overlap counts from BAM files, calibrates the overlap model per
+    library, calls integer copy number and DNA content per cell, clusters
+    cells into subclones and plots the results.
 License: MIT + file LICENSE
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
-RoxygenNote: 7.3.2
+RoxygenNote: 7.3.1
 Depends:
     R (>= 4.1.0)
 Imports:
     Rcpp (>= 1.0.7),
-    parallel
+    parallel,
+    stats,
+    utils,
+    cluster,
+    ggplot2,
+    rlang
 Suggests:
     DNAcopy,
-    patchwork,
+    ComplexHeatmap,
+    circlize,
+    BSgenome,
+    Biostrings,
     SummarizedExperiment,
     GenomicRanges,
     IRanges,
     S4Vectors,
-    ggplot2,
-    testthat (>= 3.0.0)
-LinkingTo: Rcpp, Rhtslib
+    testthat (>= 3.0.0),
+    knitr,
+    rmarkdown
+LinkingTo: Rcpp
 SystemRequirements: htslib (>= 1.10) or Bioconductor package Rhtslib, C++17
 NeedsCompilation: yes
+VignetteBuilder: knitr
+Config/testthat/edition: 3

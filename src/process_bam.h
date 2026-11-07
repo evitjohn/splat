@@ -23,132 +23,104 @@ struct Event {
     bool from_b;      // used only by the cross-cell sweep; false for within-cell
 };
 
-// ---------------------------------------------------------------------------
-// Per-bin fragment-length statistics.
-//
-//   mean_fragment_length = E[t]        <- USE THIS IN THE SPLAT MODEL
-//   t_eff                = E[t^2]/E[t]    QC / diagnostics only
-//
-// The SPLAT overlap term needs the ARITHMETIC MEAN fragment length.
-//
-// Two fragments with starts uniform on [0, D) overlap with probability
-//   P = (t_i + t_j)/D - t_i t_j / D^2  ~=  (t_i + t_j)/D.
-// Every fragment participates in exactly (n-1) pairs regardless of its own
-// length, so
-//   sum_{i<j} (t_i + t_j) = (n-1) * sum_i t_i,
-// i.e. the effective length is E[t], not the size-biased mean E[t^2]/E[t].
-//
-// E[t^2]/E[t] answers a different question (the expected length of the
-// fragment covering a randomly chosen base) and inflates t by (1 + CV^2).
-// Measured on HCT116 DLP+ that is a factor of 1.138, which biases c downward
-// via  1 - 1/c_hat = (1 - 1/c) / rho,  with zero bias at c = 1 (so a
-// single-copy calibration anchor cannot detect it).
-// ---------------------------------------------------------------------------
+// Per-bin fragment-length statistics. mean_fragment_length = E[t] is the model t;
+// t_eff = E[t^2]/E[t] is QC only (see the original header for the derivation).
 struct FragStats {
-    double mean_fragment_length;  // E[t]        -- model t
-    double t_eff;                 // E[t^2]/E[t] -- QC only
+    double mean_fragment_length;
+    double t_eff;
 };
 
 // ---------------------------------------------------------------------------
-// ChromResult: per-chromosome output of get_stats(). Layout UNCHANGED.
+// Fragment-filter settings, in one place (new). Field order documents the
+// order in which the filters are applied in collect_fragments().
 //
-//   0  read_counts          - fragments per bin (shadow-filtered)
-//   1  overlaps             - pairwise overlaps per bin (shadow-filtered)
-//   2  max_overlaps         - max simultaneous depth per bin
-//   3  mean_fragment_length - E[t] per bin   (model t)
-//   4  t_eff                - E[t^2]/E[t] per bin (QC only)
-//   5  shadow_counts        - fragments removed by shadow filter per bin
-//   6  chrlen               - chromosome length in bp
+//   mapq                 read-1 MAPQ >= mapq  (as before)
+//   mate_mapq            if >= 0: the MATE's MAPQ must also be >= mate_mapq.
+//                        Found by pairing records by QNAME inside a sliding
+//                        window of max_isize + pair_window bp on the
+//                        coordinate-sorted BAM (no name sort, no MQ tag
+//                        needed). -1 = off.
+//   max_isize            |TLEN| <= max_isize (pre-trim)
+//   tn5_trim             bp trimmed from each fragment end
+//   min/max_fragment_length   post-trim length window
+//   near_dup_window      w (bp) for the near-duplicate test |dstart|<=w, |dend|<=w
+//   near_dup_filter      drop the shorter member of each same-strand
+//                        near-duplicate pair (counts are taken before removal)
+// ---------------------------------------------------------------------------
+struct FragFilter {
+    int  mapq                = 30;
+    int  mate_mapq           = -1;
+    int  pair_window         = 1000;
+    int  max_isize           = 600;
+    int  tn5_trim            = 10;
+    int  min_fragment_length = 50;
+    int  max_fragment_length = 600;
+    int  near_dup_window     = 2;
+    bool near_dup_filter     = false;
+};
+
+// Per-chromosome fragment-level counters filled by collect_fragments().
+struct CollectCounts {
+    std::vector<int> shadow;          // fragments removed by the shadow filter, per bin
+    std::vector<int> near_dup_same;   // same-strand near-duplicate pairs, per bin (before any removal)
+    std::vector<int> near_dup_opp;    // opposite-strand pairs meeting the same test (chance baseline)
+    std::vector<int> near_dup_removed;// fragments removed by near_dup_filter, per bin
+    int mate_low_mapq = 0;            // read-1 records dropped because the mate's MAPQ < mate_mapq
+    int mate_missing  = 0;            // read-1 records dropped because no primary mate record was found in the window
+    int n_candidates  = 0;            // read-1 records that passed every other filter (denominator)
+};
+
+// ---------------------------------------------------------------------------
+// ChromResult: per-chromosome output of get_stats(). Indices 0-6 UNCHANGED;
+// 7-11 appended.
+//   0  read_counts   1 overlaps   2 max_overlaps   3 mean_fragment_length
+//   4  t_eff         5 shadow_counts   6 chrlen
+//   7  near_dup_same   8 near_dup_opp   9 near_dup_removed   (per bin)
+//  10  mate counters: {mate_low_mapq, mate_missing, n_candidates}
 // ---------------------------------------------------------------------------
 using ChromResult = std::tuple<
-    std::vector<int>,      // 0: read_counts
-    std::vector<int>,      // 1: overlaps
-    std::vector<int>,      // 2: max_overlaps
-    std::vector<double>,   // 3: mean_fragment_length
-    std::vector<double>,   // 4: t_eff
-    std::vector<int>,      // 5: shadow_counts
-    int                    // 6: chrlen
+    std::vector<int>, std::vector<int>, std::vector<int>,
+    std::vector<double>, std::vector<double>,
+    std::vector<int>, int,
+    std::vector<int>, std::vector<int>, std::vector<int>,
+    std::vector<int>
 >;
 
-// ---------------------------------------------------------------------------
-// CrossResult: per-chromosome output of get_cross_stats().
-//
-//   0  cross_overlaps - overlapping (A,B) fragment pairs per bin
-//   1  n_a            - clean fragments from cell A per bin
-//   2  n_b            - clean fragments from cell B per bin
-//   3  mean_frag_len  - E[t] over the pooled A+B fragments per bin
-//   4  chrlen
-//
-// The independent-placement baseline is
-//   k_cross = sum(cross_overlaps) / sum( 2 * t * n_a * n_b / binsize )
-// which equals 1 when fragments are placed independently. Two different
-// cells are unambiguously independent DNA copies, so this measures the
-// normalisation empirically and absorbs mappable-length, GC and bin-edge
-// effects without modelling them. Divide the within-cell k by it.
-// ---------------------------------------------------------------------------
-using CrossResult = std::tuple<
-    std::vector<int>,      // 0: cross_overlaps
-    std::vector<int>,      // 1: n_a
-    std::vector<int>,      // 2: n_b
-    std::vector<double>,   // 3: mean_frag_len
-    int                    // 4: chrlen
->;
+// CrossResult (pairwise, unchanged): cross_overlaps, n_a, n_b, mean_frag_len, chrlen
+using CrossResult = std::tuple<std::vector<int>, std::vector<int>, std::vector<int>, std::vector<double>, int>;
 
-// ---------------------------------------------------------------------------
-// Function declarations
-// ---------------------------------------------------------------------------
+// PooledCrossResult (new): all cells of a library at once, per bin.
+//   0 cross_overlaps = overlaps among the pooled fragments minus the within-cell overlaps
+//   1 sum_n          = total fragments
+//   2 sum_n2         = sum over cells of n_cell^2   (so pairs across cells = (sum_n^2 - sum_n2)/2)
+//   3 mean_t         = E[t] over the pooled fragments
+//   4 chrlen
+// Independent-placement expectation of (0):  mean_t * (sum_n^2 - sum_n2) / binsize.
+using PooledCrossResult = std::tuple<std::vector<double>, std::vector<int>, std::vector<double>, std::vector<double>, int>;
+
+struct NearDupResult { int n_same; int n_opp; std::vector<Insert> kept; };
 
 bool is_valid_read(bam1_t* b, int min_mapq, int max_isize);
-
-// Reconstruct the template span from a read1 record.
-// Returns false if the record does not define a usable fragment.
 bool fragment_span(const bam1_core_t& core, int& raw_start, int& raw_end);
-
 FragStats compute_frag_stats(const std::vector<Insert>& frags);
-
 std::pair<int, int> compute_insert_stats(const std::vector<Insert>& frags);
+int compute_cross_overlaps(const std::vector<Insert>& a, const std::vector<Insert>& b);
+std::pair<std::vector<Insert>, int> filter_shadow_fragments(const std::vector<Insert>& frags);
+NearDupResult count_near_duplicates(const std::vector<Insert>& frags, int w, bool remove, bool exclude_exact = true);
 
-// Overlapping pairs with one fragment from a and one from b.
-int compute_cross_overlaps(const std::vector<Insert>& a,
-                           const std::vector<Insert>& b);
-
-std::pair<std::vector<Insert>, int>
-filter_shadow_fragments(const std::vector<Insert>& frags);
-
-// Collect trimmed, filtered, shadow-cleaned fragments into per-bin vectors.
 std::vector<std::vector<Insert>>
-collect_fragments(std::string& chrom,
-                  samFile*    fp,
-                  sam_hdr_t*  hdr,
-                  hts_idx_t*  idx,
-                  int binsize,
-                  int mapq,
-                  int max_isize,
-                  int tn5_trim,
-                  int min_fragment_length,
-                  int max_fragment_length,
-                  int& chrlen,
-                  std::vector<int>* shadow_counts = nullptr);
+collect_fragments(std::string& chrom, samFile* fp, sam_hdr_t* hdr, hts_idx_t* idx,
+                  int binsize, const FragFilter& ff, int& chrlen, CollectCounts* counts = nullptr);
 
-ChromResult get_stats(std::string& chrom,
-                      samFile*    fp,
-                      sam_hdr_t*  hdr,
-                      hts_idx_t*  idx,
-                      int binsize,
-                      int mapq,
-                      int max_isize,
-                      int tn5_trim,
-                      int min_fragment_length,
-                      int max_fragment_length);
+ChromResult get_stats(std::string& chrom, samFile* fp, sam_hdr_t* hdr, hts_idx_t* idx,
+                      int binsize, const FragFilter& ff);
 
 CrossResult get_cross_stats(std::string& chrom,
                             samFile* fp_a, sam_hdr_t* hdr_a, hts_idx_t* idx_a,
                             samFile* fp_b, sam_hdr_t* hdr_b, hts_idx_t* idx_b,
-                            int binsize,
-                            int mapq,
-                            int max_isize,
-                            int tn5_trim,
-                            int min_fragment_length,
-                            int max_fragment_length);
+                            int binsize, const FragFilter& ff);
+
+PooledCrossResult get_pooled_cross_stats(std::string& chrom, const std::vector<std::string>& bam_files,
+                                         int binsize, const FragFilter& ff);
 
 #endif // PROCESS_BAM_H

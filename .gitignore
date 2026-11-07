@@ -1,29 +1,13 @@
-# CMake build
-build/
-
-# R compiled objects
 src/*.o
 src/*.so
 src/*.dll
 src/Makevars
 !src/Makevars.in
-
-# R package build
 *.Rcheck/
 *.tar.gz
 .Rproj.user/
 .Rhistory
 .RData
 *.Rproj
-
-# Snakemake
-workflow/csv/
-workflow/logs/
-workflow/.snakemake/
-workflow/bam_manifest.txt
-
-# macOS
+inst/doc/
 .DS_Store
-src/*.o
-src/*.so
-src/*.dll

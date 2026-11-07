@@ -1,12 +1,7 @@
 name: Install check
 
-# Runs a clean `R CMD INSTALL` + `library(splat)` smoke test on every push/PR.
-# The point is to catch exactly the two failure classes this package has already
-# hit once: (1) Makevars/configure that only resolves on the dev machine, and
-# (2) NAMESPACE exports with no definition (fatal on install, not just at runtime).
-# If this workflow is green, install_github() will work on a machine that has
-# none of your local setup -- which is the actual claim you need to be true
-# before trusting an HPC install.
+# Clean `R CMD INSTALL`, export check and the test suite on every push / PR, on a machine
+# with system htslib (pkg-config) and on one that must fall through to Rhtslib.
 
 on:
   push:
@@ -16,26 +11,22 @@ on:
 
 jobs:
   ubuntu-system-htslib:
-    # Mirrors a machine where htslib is available via a package manager /
-    # module system and discoverable by pkg-config -- exercises branch 1 of configure.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: r-lib/actions/setup-r@v2
-      - name: Install system deps (htslib via apt, discoverable via pkg-config)
+      - name: System deps (htslib via apt, discoverable via pkg-config)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libhts-dev pkg-config libcurl4-openssl-dev
-      - name: Install R package deps
+      - name: R deps
         run: |
-          install.packages(c("remotes", "BiocManager"))
-          BiocManager::install(c("Rcpp", "DNAcopy", "GenomicRanges", "IRanges",
-                                  "S4Vectors", "SummarizedExperiment", "ggplot2",
-                                  "patchwork"), update = FALSE, ask = FALSE)
+          install.packages(c("remotes", "BiocManager", "testthat", "cluster", "ggplot2", "circlize"))
+          BiocManager::install(c("Rcpp", "DNAcopy", "ComplexHeatmap"), update = FALSE, ask = FALSE)
         shell: Rscript {0}
       - name: R CMD INSTALL
         run: R CMD INSTALL --no-multiarch .
-      - name: Smoke test -- load the package and check every export resolves
+      - name: Exports resolve
         run: |
           library(splat)
           exports <- getNamespaceExports("splat")
@@ -43,56 +34,44 @@ jobs:
           if (length(missing)) stop("Exported but undefined: ", paste(missing, collapse = ", "))
           cat("All", length(exports), "exports resolve.\n")
         shell: Rscript {0}
+      - name: Tests
+        run: testthat::test_dir("tests/testthat", package = "splat", load_package = "installed", stop_on_failure = TRUE)
+        shell: Rscript {0}
 
   ubuntu-rhtslib-fallback:
-    # Deliberately WITHOUT system htslib or pkg-config visibility -- this is the
-    # realistic HPC case: no root, no guaranteed system htslib, so configure must
-    # fall through to the Rhtslib branch and that branch must actually work.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: r-lib/actions/setup-r@v2
-      - name: Install R package deps (Rhtslib only, no system htslib)
+      - name: R deps (Rhtslib only, no system htslib)
         run: |
-          install.packages(c("remotes", "BiocManager"))
-          BiocManager::install(c("Rcpp", "Rhtslib", "DNAcopy", "GenomicRanges",
-                                  "IRanges", "S4Vectors", "SummarizedExperiment",
-                                  "ggplot2", "patchwork"), update = FALSE, ask = FALSE)
+          install.packages(c("remotes", "BiocManager", "testthat", "cluster", "ggplot2"))
+          BiocManager::install(c("Rcpp", "Rhtslib"), update = FALSE, ask = FALSE)
         shell: Rscript {0}
-      - name: R CMD INSTALL (must succeed via Rhtslib fallback alone)
+      - name: R CMD INSTALL (via the Rhtslib fallback in configure)
         run: R CMD INSTALL --no-multiarch .
-      - name: Smoke test
+      - name: Exports resolve
         run: |
           library(splat)
           exports <- getNamespaceExports("splat")
           missing <- exports[!vapply(exports, exists, logical(1), where = asNamespace("splat"))]
           if (length(missing)) stop("Exported but undefined: ", paste(missing, collapse = ", "))
-          cat("All", length(exports), "exports resolve.\n")
         shell: Rscript {0}
 
   macos:
-    # Parity check against the dev machine, so a regression here is also caught
-    # centrally instead of only being visible locally.
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: r-lib/actions/setup-r@v2
-      - name: Install system deps
+      - name: System deps
         run: brew install htslib pkg-config
-      - name: Install R package deps
+      - name: R deps
         run: |
-          install.packages(c("remotes", "BiocManager"))
-          BiocManager::install(c("Rcpp", "DNAcopy", "GenomicRanges", "IRanges",
-                                  "S4Vectors", "SummarizedExperiment", "ggplot2",
-                                  "patchwork"), update = FALSE, ask = FALSE)
+          install.packages(c("remotes", "BiocManager", "testthat", "cluster", "ggplot2"))
+          BiocManager::install("Rcpp", update = FALSE, ask = FALSE)
         shell: Rscript {0}
       - name: R CMD INSTALL
         run: R CMD INSTALL --no-multiarch .
-      - name: Smoke test
-        run: |
-          library(splat)
-          exports <- getNamespaceExports("splat")
-          missing <- exports[!vapply(exports, exists, logical(1), where = asNamespace("splat"))]
-          if (length(missing)) stop("Exported but undefined: ", paste(missing, collapse = ", "))
-          cat("All", length(exports), "exports resolve.\n")
+      - name: Tests
+        run: testthat::test_dir("tests/testthat", package = "splat", load_package = "installed", stop_on_failure = TRUE)
         shell: Rscript {0}

@@ -3,57 +3,48 @@
 
 #' Process a single BAM file into binned fragment statistics
 #'
-#' @param bam_file             Path to indexed BAM file (paired-end).
-#' @param binsize              Bin width in bp.
-#' @param mapq                 Minimum mapping quality.
-#' @param max_isize            Maximum raw insert size (pre-trim, bp).
-#' @param tn5_trim             Bp trimmed from each fragment end (default 10).
-#'                             Must be >= 10: Tn5 leaves a 9 bp gap-fill
-#'                             duplication, so adjacent tiles from the same
-#'                             DNA copy overlap by 9 bp in reference
-#'                             coordinates. At tn5_trim = 0 the exclusion
-#'                             signal is destroyed.
-#' @param min_fragment_length  Minimum post-trim fragment length (default 50).
-#' @param max_fragment_length  Maximum post-trim fragment length (default 600).
-#' @param chroms               Character vector of chromosome names.
-#'
-#' @return Named list, one element per chromosome, each containing:
-#'   \itemize{
-#'     \item \code{read_counts}          - shadow-adjusted fragment count per bin
-#'     \item \code{overlaps}             - pairwise overlap count per bin
-#'     \item \code{max_overlaps}         - maximum depth per bin
-#'     \item \code{mean_fragment_length} - E[t] per bin. USE THIS as the model t.
-#'     \item \code{t_eff}                - E[t^2]/E[t] per bin. QC only; do NOT
-#'           use in the overlap model (inflates t by 1 + CV^2, ~1.14 in DLP+).
-#'     \item \code{shadow_counts}        - fragments removed by shadow filter
-#'     \item \code{chrlen}               - chromosome length in bp
-#'   }
-process_bam_file <- function(bam_file, binsize, mapq, max_isize, tn5_trim = 10L, min_fragment_length = 50L, max_fragment_length = 600L, chroms = as.character( c())) {
-    .Call(`_splat_process_bam_file`, bam_file, binsize, mapq, max_isize, tn5_trim, min_fragment_length, max_fragment_length, chroms)
+#' @param bam_file   Path to an indexed, coordinate-sorted, paired-end BAM.
+#' @param binsize    Bin width in bp.
+#' @param mapq       Minimum MAPQ of read 1.
+#' @param max_isize  Maximum |TLEN| (pre-trim, bp).
+#' @param tn5_trim   Bp trimmed from each fragment end (>= 10: Tn5 9 bp gap-fill duplication).
+#' @param min_fragment_length,max_fragment_length  Post-trim length window.
+#' @param chroms     Chromosome names.
+#' @param mate_mapq  Minimum MAPQ of the MATE, checked by pairing records by name inside a
+#'   sliding window (no name sort, no MQ tag needed). -1 (default) = not checked.
+#' @param pair_window  Extra bp beyond max_isize kept in the pairing window (default 1000).
+#' @param near_dup_window  w for the near-duplicate test |dstart| <= w & |dend| <= w (default 2).
+#' @param near_dup_filter  Drop the shorter member of each same-strand near-duplicate pair.
+#' @return Named list per chromosome: read_counts, overlaps, max_overlaps, mean_fragment_length,
+#'   t_eff, shadow_counts, chrlen (as before) plus near_dup_same, near_dup_opp, near_dup_removed
+#'   (per bin) and mate_low_mapq, mate_missing, n_candidates (per chromosome).
+process_bam_file <- function(bam_file, binsize, mapq, max_isize, tn5_trim = 10L, min_fragment_length = 50L, max_fragment_length = 600L, chroms = as.character( c()), mate_mapq = -1L, pair_window = 1000L, near_dup_window = 2L, near_dup_filter = FALSE) {
+    .Call(`_splat_process_bam_file`, bam_file, binsize, mapq, max_isize, tn5_trim, min_fragment_length, max_fragment_length, chroms, mate_mapq, pair_window, near_dup_window, near_dup_filter)
 }
 
 #' Cross-cell overlap baseline for two BAM files
 #'
-#' Counts overlapping fragment pairs where one fragment comes from cell A and
-#' the other from cell B. Two different cells are independent DNA copies with
-#' no shared tiling constraint, so the normalised statistic
+#' Pairwise version of \code{pooled_cross_overlaps()}: overlapping fragment pairs with one
+#' member from each cell, per bin.
+#' @param bam_a,bam_b paths to two indexed single-cell BAMs.
+#' @inheritParams process_bam_file
+#' @return per chromosome: cross_overlaps, n_a, n_b, mean_fragment_length, chrlen.
+cross_cell_overlaps <- function(bam_a, bam_b, binsize, mapq, max_isize, tn5_trim = 10L, min_fragment_length = 50L, max_fragment_length = 600L, chroms = as.character( c()), mate_mapq = -1L, pair_window = 1000L, near_dup_window = 2L, near_dup_filter = FALSE) {
+    .Call(`_splat_cross_cell_overlaps`, bam_a, bam_b, binsize, mapq, max_isize, tn5_trim, min_fragment_length, max_fragment_length, chroms, mate_mapq, pair_window, near_dup_window, near_dup_filter)
+}
+
+#' Pooled cross-cell overlaps for a set of BAM files (one library), per bin
 #'
-#' \deqn{k_{cross} = \frac{\sum h_{AB}}{\sum 2\,\bar t\, n_A n_B / L}}
+#' @param bam_files paths to the indexed single-cell BAMs to pool.
+#' @inheritParams process_bam_file
+#' @return per chromosome: cross_overlaps, sum_n, sum_n2, mean_fragment_length, chrlen.
 #'
-#' equals 1 under independent placement. Divide the within-cell k by it to
-#' absorb residual error in effective mappable length, GC and bin-edge
-#' truncation. Requires only two or more cells, so it works on datasets with
-#' no ground truth.
-#'
-#' @param bam_a,bam_b          Paths to two indexed single-cell BAM files.
-#' @param binsize,mapq,max_isize,tn5_trim,min_fragment_length,max_fragment_length
-#'   As in \code{process_bam_file}. Must match the values used there.
-#' @param chroms               Character vector of chromosome names.
-#'
-#' @return Named list, one element per chromosome, each containing
-#'   \code{cross_overlaps}, \code{n_a}, \code{n_b},
-#'   \code{mean_fragment_length} (pooled E[t]) and \code{chrlen}.
-cross_cell_overlaps <- function(bam_a, bam_b, binsize, mapq, max_isize, tn5_trim = 10L, min_fragment_length = 50L, max_fragment_length = 600L, chroms = as.character( c())) {
-    .Call(`_splat_cross_cell_overlaps`, bam_a, bam_b, binsize, mapq, max_isize, tn5_trim, min_fragment_length, max_fragment_length, chroms)
+#' For every bin: overlapping fragment pairs whose members come from two different cells
+#' (overlaps among the pooled fragments minus the within-cell overlaps), the total fragment
+#' count, the sum of squared per-cell counts and the pooled mean fragment length. Under
+#' independent placement the expected cross count is mean_t * (sum_n^2 - sum_n2) / binsize; the ratio
+#' k_cross = cross / that is the empirical per-bin production scale (1 for a perfect bin).
+pooled_cross_overlaps <- function(bam_files, binsize, mapq, max_isize, tn5_trim = 10L, min_fragment_length = 50L, max_fragment_length = 600L, chroms = as.character( c()), mate_mapq = -1L, pair_window = 1000L, near_dup_window = 2L, near_dup_filter = FALSE) {
+    .Call(`_splat_pooled_cross_overlaps`, bam_files, binsize, mapq, max_isize, tn5_trim, min_fragment_length, max_fragment_length, chroms, mate_mapq, pair_window, near_dup_window, near_dup_filter)
 }
 

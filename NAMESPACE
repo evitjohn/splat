@@ -1,43 +1,50 @@
 useDynLib(splat, .registration = TRUE)
 importFrom(Rcpp, evalCpp)
+importFrom(stats, ave, median)
+importFrom(utils, head)
+importFrom(rlang, .data)
 
-# single-cell
+# BAM processing
 export(process_bam_r)
 export(bam_to_df)
-
-# batch (in-R)
 export(splat_processBam)
+export(splat_crossK)
 export(cross_cell_overlaps)
 
-# bias correction
+# bins and tracks
 export(splat_BiasCorrection)
-
-# variance stabilization
 export(splat_VS)
-
-# segmentation
 export(splat_segment)
-export(splat_plot_cell)
 
-# copy number calling
-export(splat_sccno)
+# calibration and calling
+export(splat_calibrate)
+export(runSplat)
+export(splat_segments_table)
 
-# copy number plotting
-export(splat_plot_cn_genome)
-export(splat_plot_cn_chromosome)
-export(splat_plot_cn_convergence)
-export(splat_plot_cn_diagnostics)
-export(splat_plot_cn_residuals)
-export(splat_plot_cn_lambda)
-export(splat_plot_cn_uncertainty)
+# QC helpers
+export(cell_stats)
+export(pair_exposure)
+export(kx_threshold)
+export(pois_nnls)
+export(find_one_copy_regions)
+export(summarise_one_copy_regions)
+export(depth_check)
+export(beta1_profile)
 
-# HPC collect
-export(splat_collect)
+# clustering and plots
+export(runClustering)
+export(cluster_summary)
+export(plot_heatmap)
+export(plot_cell)
 
-# S3 class
+# the splat object
 export(new_splat)
+export(is_splat)
+export(splat_subset)
+export(filter_cells)
+export(as_tidy)
+export(as_summarized_experiment)
 S3method(print, splat)
-S3method(summary, splat)
 S3method("[", splat)
 export(ncells)
 S3method(ncells, splat)
@@ -45,8 +52,3 @@ export(nbins)
 S3method(nbins, splat)
 export(cell_ids)
 S3method(cell_ids, splat)
-
-# downstream
-export(as_tidy)
-export(as_summarized_experiment)
-export(filter_cells)

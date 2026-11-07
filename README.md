@@ -1,259 +1,66 @@
 # splat
 
-**SPLAT** - a method to improve copy number calling for tagmentation-based single-cell DNA sequencing.
+**Absolute copy number for tagmentation-based single-cell DNA sequencing, from fragment overlaps.**
 
-SPLAT exploits the fact that in tagmentation-based scDNA-seq (no preamplification), fragments from *distinct* DNA copies can overlap but fragments from the *same* copy cannot. This pairwise overlap signal scales quadratically with copy number while read depth scales linearly, breaking the scaling ambiguity that plagues read-depth-only callers.
+In amplification-free tagmentation libraries (ACT, DLP+, DNTR-seq), two fragments from *different* copies of a locus can overlap, but two fragments from the *same* copy cannot — Tn5 cuts each molecule once. The rate at which a cell's fragments overlap therefore reads out how many copies the fragments came from, independently of read depth. splat combines that overlap signal with read depth to call integer copy number and DNA content per cell without a ploidy prior, resolving the 2N-vs-4N ambiguity that read-depth-only callers cannot.
 
-## Pipeline overview
-
-```
-BAM files (1 per cell)
-        │
-        ▼
-  Step 1: splat_process / splat_processBam()     Signal extraction
-        │
-        ▼
-  Step 2+3: splat_BiasCorrection()               GC/mappability correction + depth normalisation
-        │
-        ▼
-  Step 3b: splat_VS()                            Freeman-Tukey variance stabilization
-        │
-        ▼
-  Step 4: splat_segment()                        Dual-metric consensus CBS segmentation
-        │
-        ▼
-  Step 5: splat_sccno()                          Copy number calling (Poisson / Negative Binomial)
-```
-
-## Requirements
-
-- [htslib](https://github.com/samtools/htslib) (>= 1.10)
-- CMake (>= 3.14) — for the standalone binary
-- [Snakemake](https://snakemake.readthedocs.io/) — for the HPC workflow
-- R (>= 4.1) + Rcpp — for the R package
-- [DNAcopy](https://bioconductor.org/packages/DNAcopy/) — for CBS segmentation
-
-```bash
-# macOS
-brew install htslib cmake
-
-# Ubuntu/Debian
-sudo apt-get install libhts-dev cmake
-
-# conda
-conda install -c bioconda htslib && conda install cmake snakemake
-```
+## Install
 
 ```r
-# DNAcopy (Bioconductor)
-BiocManager::install("DNAcopy")
+# requires htslib (system install, or the Bioconductor package Rhtslib) and R >= 4.1
+remotes::install_github("evitjohn/splat")
+BiocManager::install(c("DNAcopy", "ComplexHeatmap"))   # optional: CBS segmentation, heatmaps
 ```
 
-## Quick start
-
-### 1.A Processing individual cells via Snakemake (HPC)
-
-#### Build the standalone binary
-
-```bash
-git clone https://github.com/evitjohn/splat.git
-cd splat
-mkdir build && cd build
-cmake ..
-make
-```
-
-This produces `build/splat_process`.
-
-#### Run the Snakemake workflow
-
-```bash
-cd workflow
-
-# Create BAM manifest (one path per line)
-ls /path/to/bams/*.bam > bam_manifest.txt
-
-# Edit config.yml if defaults need changing (binsize, mapq, etc.)
-
-# Run locally
-snakemake --cores 8
-
-# Or on a cluster:
-snakemake --jobs 100 --cluster "bsub -q medium -n 1 -M 8000 -R 'rusage[mem=8000]' -o logs/{rule}.%J.out"
-snakemake --jobs 100 --cluster "sbatch --mem=8G --time=04:00:00 -o logs/{rule}.%j.out"
-```
-
-#### Collect results in R
-
-```r
-# Install the R package (one-time)
-devtools::install_github("evitjohn/splat")
-
-library(splat)
-sp <- splat_collect("workflow/csv/", genome = "hg38")
-summary(sp)
-```
-
-### 1.B Batch processing BAMs in R
+## Pipeline
 
 ```r
 library(splat)
-bams <- list.files("bams/", "\\.bam$", full.names = TRUE)
-sp   <- splat_processBam(bams, genome = "hg38", workers = 8)
+bams <- list.files("bams/", "\\.bam$", full.names = TRUE)   # one coordinate-sorted, duplicate-marked, paired-end BAM per cell
+
+sp <- splat_processBam(bams, genome = "hg38", binsize = 1e6, workers = 8)  # fragments, overlaps, fragment lengths per bin
+sp <- splat_crossK(sp)                                                      # per-bin cross-cell overlap scale (hotspot screen)
+sp <- splat_BiasCorrection(sp)                                              # GC / mappability / blacklist, bin mask
+sp <- splat_VS(sp)                                                          # variance-stabilised read track
+sp <- splat_segment(sp, method = "pcf")                                     # per-cell segmentation ("pcf", "cbs", "multipcf")
+sp <- splat_calibrate(sp, anchor = "chrX")                                  # library constants alpha, B, beta1 from an anchor
+sp <- runSplat(sp)                                                          # integer copy number + DNA content per cell
+sp <- runClustering(sp)                                                     # subclones from copy-number profiles
+
+plot_heatmap(sp)                      # cells x genome, by cluster
+plot_cell(sp, cell_id = "cell_001")   # one cell: reads, overlap ratio, calls
 ```
 
-### 2. GC & mappability bias correction
+## What you get
 
-```r
-sp <- splat_BiasCorrection(sp)
-```
+| | |
+|---|---|
+| `sp$copy_number` | bins × cells integer copy number |
+| `sp$cell_meta` | per cell: `dna_content`, `lambda`, `k_X`, `kx_mode`, `cluster`, QC (`n_reads`, `mapd`, `mate_fail_frac`, `beta1_cell`) |
+| `sp$cn_calls` | per-cell segment tables (copy number, reads, overlaps, likelihoods) |
+| `sp$params$calibration` | the library's `alpha`, `B`, `beta1` with standard errors and provenance |
+| `sp$cluster_profiles` | consensus copy-number profile per cluster |
 
-### 3. Variance stabilization
+## Calibration
 
-```r
-sp <- splat_VS(sp)
-```
+The overlap model has three library constants: **α** (fraction of overlaps from foreign templates — ambient DNA and index hopping), **B** (pair-production scale, ≈ 1 for PCR-free libraries) and **β₁** (near-duplicate rate, measured from the BAM). α and B are fitted once per library from cells whose copy number is known somewhere in the genome:
 
-### 4. Segmentation
+| `anchor =` | needs | when |
+|---|---|---|
+| `"chrX"` (default) | a male sample with one-X cells | found without labels from the chrX overlap ratio |
+| `"regions"` | confirmed one-copy arms (`find_one_copy_regions()`) | female samples with clonal LOH |
+| `"known"` | cells with declared states | cell lines, sorted populations |
+| `"external"` | a calibrated library from the same protocol **and** run | last resort |
 
-```r
-# Default: dual-metric CBS on VST-transformed reads + overlaps
-sp <- splat_segment(sp)
+A female sample without a one-copy region has no anchor; `splat_calibrate()` stops and says so rather than guessing.
 
-# Dual-metric on GC-corrected data (skipping VST)
-sp <- splat_segment(sp, reads = "reads_corrected", overlaps = "overlaps_corrected")
+## Documentation
 
-# Single-metric: reads only
-sp <- splat_segment(sp, overlaps = NULL)
-
-# Single-metric: overlaps only
-sp <- splat_segment(sp, reads = NULL)
-
-# Parallel over 8 cores
-sp <- splat_segment(sp, workers = 8L)
-```
-
-### 5. Copy number calling
-
-```r
-# Default: Negative Binomial + kappa estimated
-sp <- splat_sccno(sp)
-
-# Poisson model, no background overlap rate
-sp <- splat_sccno(sp, model = "poisson", use_kappa = FALSE)
-
-# Parallel over 8 cores
-sp <- splat_sccno(sp, workers = 8L)
-
-# Access results
-sp$cn_calls[["cell_001"]]    # segment-level CN table
-sp$copy_number[, "cell_001"] # bin-level CN vector
-sp$cell_meta[, c("cell_id", "lambda", "kappa", "log_lik")]
-```
-
-### Visualisation
-
-```r
-# Genome-wide CN profile for one cell (reads + overlaps panels stacked)
-splat_plot_cell(sp, cell_id = "cell_001")
-
-# Pre-subsetted object
-splat_plot_cell(sp[, "cell_001"])
-```
-
-## The `splat` object
-
-| Slot | Type | Description |
-|------|------|-------------|
-| `reads` | matrix (bins × cells) | Raw fragment counts |
-| `overlaps` | matrix (bins × cells) | Raw pairwise overlap counts |
-| `max_overlaps` | matrix (bins × cells) | Peak overlap depth |
-| `mean_isize` | matrix (bins × cells) | Mean insert size per bin |
-| `reads_corrected` | matrix (bins × cells) | GC-corrected reads (after `splat_BiasCorrection`) |
-| `overlaps_corrected` | matrix (bins × cells) | GC-corrected overlaps (after `splat_BiasCorrection`) |
-| `reads_vst` | matrix (bins × cells) | Variance-stabilized reads (after `splat_VS`) |
-| `overlaps_vst` | matrix (bins × cells) | Variance-stabilized overlaps (after `splat_VS`) |
-| `segment_id` | matrix (bins × cells) | Integer segment membership per bin/cell (after `splat_segment`) |
-| `copy_number` | matrix (bins × cells) | Integer copy number per bin/cell (after `splat_sccno`) |
-| `bin_coords` | data.frame | `chrom`, `start`, `end`, `chrlen`, `gc_content`, `mappability`, `use_bin`, ... |
-| `cell_meta` | data.frame | `cell_id`, QC stats, and (after `splat_sccno`) `lambda`, `kappa`, `dispersion`, `log_lik` |
-| `segments` | named list | Per-cell segment tables with `r_seg`, `h_seg`, `D_seg` (after `splat_segment`) |
-| `cn_calls` | named list | Per-cell segment tables with `copy_number`, `cn_entropy`, `cn_posterior_max` (after `splat_sccno`) |
-| `params` | list | Run parameters for all steps |
-
-## Segmentation modes
-
-`splat_segment()` infers the mode from the `reads` and `overlaps` arguments:
-
-| `reads=` | `overlaps=` | Mode |
-|----------|-------------|------|
-| assay name | assay name | Dual-metric (default) |
-| assay name | `NULL` | Single-metric reads |
-| `NULL` | assay name | Single-metric overlaps |
-
-In dual-metric mode, CBS is run independently on both signals. Breakpoints within `proximity_bp` (default 1 Mb) are merged. The `consensus_method` controls which breakpoints are kept:
-
-- `"weighted"` (default) — all breakpoints flagged as `"high"` confidence (both metrics) or `"medium"` (one metric)
-- `"intersection"` — only breakpoints detected by both metrics (most conservative)
-- `"union"` — all breakpoints from either metric (most sensitive)
-
-## Copy number models
-
-`splat_sccno()` supports four model combinations via two orthogonal arguments:
-
-| `model=` | `use_kappa=` | Description |
-|----------|-------------|-------------|
-| `"poisson"` | `TRUE` | Poisson reads + overlaps, κ estimated |
-| `"poisson"` | `FALSE` | Poisson reads + overlaps, κ = 0 |
-| `"negbinom"` | `TRUE` | NegBin reads + overlaps, κ and φ estimated (default) |
-| `"negbinom"` | `FALSE` | NegBin reads + overlaps, κ = 0, φ estimated |
-
-## Repository structure
-
-```
-splat/
-├── CMakeLists.txt              # builds standalone splat_process binary
-├── configure                   # htslib detection for R CMD INSTALL
-├── DESCRIPTION
-├── NAMESPACE
-├── src/
-│   ├── process_bam.cpp         # core C++ logic (pure, no R dependency)
-│   ├── process_bam.h
-│   ├── main.cpp                # standalone CLI entry point
-│   ├── process_bam_rcpp.cpp    # Rcpp wrapper (R package only)
-│   ├── RcppExports.cpp
-│   └── Makevars.in             # R build template (excludes main.cpp)
-├── R/
-│   ├── process_bam.R           # process_bam_r(), bam_to_df()
-│   ├── splat_processBam.R      # splat_processBam() — batch via mclapply
-│   ├── splat-class.R           # S3 class: new_splat, print, summary, [
-│   ├── bias_correction.R       # splat_BiasCorrection()
-│   ├── gc_content.R            # GC reference loading (internal)
-│   ├── correct_gc.R            # per-cell LOESS correction (internal)
-│   ├── variance_stabilize.R    # splat_VS() — Freeman-Tukey
-│   ├── segment_cbs.R           # splat_segment() + splat_plot_cell() — CBS segmentation
-│   ├── sccno_core.R            # SCCNO algorithm internals
-│   ├── sccno.R                 # splat_sccno() — copy number calling
-│   ├── hpc.R                   # splat_collect()
-│   ├── coerce.R                # as_tidy(), as_summarized_experiment()
-│   ├── utils.R                 # filter_cells()
-│   └── RcppExports.R
-├── workflow/
-│   ├── Snakefile               # one rule per cell → CSV
-│   └── config.yml              # parameters + paths
-├── data-raw/
-│   └── build_gc_references.R   # generates pre-computed GC/map/blacklist RDS
-├── inst/extdata/               # pre-computed reference files
-│   ├── hg38_500kb_gc_map.rds
-│   ├── hg38_100kb_gc_map.rds   # ... etc for hg38/hg19 × 100/250/500/1000 kb
-│   └── ...
-└── README.md                   # this file
-```
+- `vignette("splat")` — walkthrough of the pipeline and the object
+- `vignette("splat-model")` — the likelihood, how α, B and β₁ enter, and how sensitive the calls are to each
 
 ## Citation
 
-SPLAT: a method to improve copy number calling for tagmentation-based single-cell DNA sequencing. *In preparation.*
+SPLAT: absolute copy number from fragment overlaps in tagmentation-based single-cell DNA sequencing. *In preparation.*
 
-## License
-
-MIT
+MIT license.

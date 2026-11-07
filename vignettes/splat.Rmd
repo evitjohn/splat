@@ -1,0 +1,106 @@
+---
+title: "splat: pipeline walkthrough"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{splat: pipeline walkthrough}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(eval = FALSE)
+```
+
+## Input
+
+One BAM per cell: paired-end, coordinate-sorted, indexed, with duplicates marked. splat needs the
+fragment span between the two Tn5 insertion sites, so single-end data cannot be used
+(`splat_processBam()` stops on it). Libraries with PCR amplification are usable after duplicate
+marking; the overlap scale `B` absorbs the remaining unequal template sampling.
+
+## 1. Fragments and overlaps per bin
+
+```{r}
+library(splat)
+bams <- list.files("bams/", "\\.bam$", full.names = TRUE)
+sp <- splat_processBam(bams, genome = "hg38", binsize = 1e6, workers = 8)
+```
+
+For every bin and cell this records the fragment count, the number of overlapping fragment pairs,
+the mean fragment length and three QC quantities: shadow fragments removed, near-duplicate pairs
+(`near_dup_same`, `near_dup_opp` → `cell_meta$beta1_cell`) and fragments dropped because the mate
+mapped poorly (`mate_fail_frac`). Fragments are kept when read 1 and its mate both reach `mapq`,
+|TLEN| ≤ `max_isize`, and the trimmed length lies in `[min_fragment_length, max_fragment_length]`.
+
+```{r}
+sp <- splat_crossK(sp)
+```
+
+`splat_crossK()` pools the fragments of up to 100 cells per bin and counts the overlaps *between*
+cells. Fragments of different cells are independent DNA copies, so this ratio is 1 for a
+well-behaved bin; bins far above 1 carry paralogous or otherwise over-represented sequence.
+`bin_coords$k_cross` is the per-bin result.
+
+## 2. Bins and tracks
+
+```{r}
+sp <- splat_BiasCorrection(sp)       # GC, mappability, blacklist -> use_bin; chrY, PAR, hotspots -> splat_mask
+sp <- splat_VS(sp)                   # Freeman-Tukey on GC-corrected counts -> reads_vst
+sp <- splat_segment(sp, method = "pcf")
+```
+
+The GC-corrected track is used for segmentation only; the likelihood in `runSplat()` works on the
+raw counts, because the overlap term counts realised fragment pairs. `splat_segment()` offers
+per-cell PCF (default), CBS (needs DNAcopy) and multiPCF (shared breakpoints within a group of
+cells, e.g. `groups = "cluster"` after a first clustering pass). No cell is dropped: a cell whose
+segmentation fails gets one segment per chromosome and `cell_meta$segmentation_fallback = TRUE`.
+
+## 3. Calibration
+
+```{r}
+sp <- splat_calibrate(sp, anchor = "chrX")
+sp$params$calibration
+```
+
+The overlap model has three library-level constants (see `vignette("splat-model")`). `alpha` and
+`B` are fitted from anchor cells whose copy number is known somewhere; `beta1` comes from the BAM.
+With `anchor = "chrX"` the anchors are found without labels: in a male sample the per-cell chrX
+overlap ratio is bimodal (one X vs two X), the valley separates the modes, and the one-X cells
+passing QC give the one-copy state while their modal autosomes give the two-copy state. Other
+anchors: `"regions"` (confirmed one-copy arms from `find_one_copy_regions()`), `"known"` (a table
+of cell, region, copy number) and `"external"` (a calibration from another library of the same
+protocol and sequencing run).
+
+`cell_meta` gains per-cell QC: `k_X`, `kx_mode` (one-X / two-X / intermediate), `mapd`,
+`alpha_cell` (a per-cell α, one-X cells only) and `is_anchor`.
+
+## 4. Calls
+
+```{r}
+sp <- runSplat(sp)
+head(sp$cell_meta[, c("cell_id", "dna_content", "lambda", "k_X", "kx_mode")])
+sp$cn_calls[["cell_001"]]
+```
+
+`runSplat()` finds, per cell, the read scale `lambda` and an integer copy number per segment by an
+exact profile likelihood over `lambda`. `dna_content` is the length-weighted autosomal mean copy
+number; bins deeper than `amp_ratio` times the cell's median are called separately as
+amplifications.
+
+## 5. Subclones and plots
+
+```{r}
+sp <- runClustering(sp)              # arm-level copy number, Ward.D2, recursive bisection
+cluster_summary(sp)
+plot_heatmap(sp, file = "heatmap.png")
+plot_cell(sp, "cell_001")
+```
+
+## The object
+
+A `splat` object is a list of class `"splat"`. Bins × cells matrices: `reads`, `overlaps`,
+`max_overlaps`, `mean_fragment_length`, `t_eff`, `shadow_counts`, `near_dup_same`, `near_dup_opp`,
+then `reads_corrected`, `reads_vst`, `segment_id`, `pair_exposure`, `copy_number` as the pipeline
+adds them. `bin_coords` describes the bins (`use_bin`, `splat_mask`, `gc_content`, `mappability`,
+`k_cross`, …), `cell_meta` the cells, `params` every setting and the one-row `calibration`.
+`sp[, cells]` subsets cells; `as_tidy(sp)` gives a long data frame.

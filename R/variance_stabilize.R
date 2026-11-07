@@ -1,136 +1,67 @@
 ################################################################################
 # R/variance_stabilize.R
 #
-# splat_VS()  -- Freeman-Tukey variance stabilization on GC-corrected
-#                reads and overlaps matrices within a splat object.
+# splat_VS()  -- variance-stabilised tracks for segmentation.
 #
-# The Freeman-Tukey transformation stabilizes variance across bins with
-# different mean depths, critical for downstream CBS segmentation.
+# The segmenter needs a per-bin signal whose noise is roughly constant across
+# copy-number levels and across cells. Three transforms:
 #
-# FT(x) = sqrt(x) + sqrt(x + 1)
+#   "ft_counts"  (default)  Freeman-Tukey on GC-corrected COUNTS:
+#                           FT(x) = sqrt(x) + sqrt(x + 1), x = reads_corrected * median raw depth.
+#                           For Poisson-like counts Var[FT(x)] ~ 1 whatever the mean, so the
+#                           noise is the same in a 1-copy and a 4-copy segment and the same in
+#                           a 50-read/bin and a 300-read/bin cell.
+#   "log2_ratio"            log2(reads_corrected + eps), eps = 0.5 / median raw depth.
+#                           Standard copy-number track; variance ~ 1/(depth * ratio).
+#   "ft_ratio"              FT applied to the median-1 ratio. Kept for reproducibility of
+#                           older objects. FT evaluated near x = 1 is
+#                           almost linear, so this neither stabilises variance across levels
+#                           nor equalises cells of different depth. Not recommended.
 #
-# Reference:
-#   Freeman MF, Tukey JW (1950) Transformations related to the angular and
-#   the square root. The Annals of Mathematical Statistics 21(4): 607-611.
+# All transforms are centred per cell (median of usable bins = 0) when center = TRUE.
 ################################################################################
 
-
-#' Freeman-Tukey variance stabilization for a splat object
+#' Variance stabilisation for a splat object
 #'
-#' Applies the Freeman-Tukey transformation to the GC-corrected read and
-#' overlap matrices, producing variance-stabilized versions suitable for
-#' CBS segmentation. After transformation, values are centered per cell so
-#' that the diploid baseline is approximately zero.
-#'
-#' @param x A [splat] object that has been through [splat_BiasCorrection()].
-#'   Must contain `reads_corrected` (and optionally `overlaps_corrected`).
-#' @param center Logical. Subtract per-cell median of usable bins after
-#'   transformation so diploid baseline is at 0. Default `TRUE`.
-#' @param transform_overlaps Logical. Also transform `overlaps_corrected`?
-#'   Default `TRUE` (only applied if `overlaps_corrected` exists).
-#'
-#' @return A modified [splat] object with additional matrices:
-#'   - `reads_vst`: variance-stabilized reads (bins × cells)
-#'   - `overlaps_vst`: variance-stabilized overlaps (bins × cells),
-#'     if `transform_overlaps = TRUE` and `overlaps_corrected` exists
-#'
-#' @details
-#' **Freeman-Tukey transformation.** `FT(x) = sqrt(x) + sqrt(x + 1)`.
-#' Unlike log(x+1), this handles zeros naturally and provides better
-#' variance stabilization for count data.
-#'
-#' **Centering.** When `center = TRUE` (default), each cell's transformed
-#' values are shifted so the median of usable bins equals 0:
-#'
-#' - Values near 0 = diploid baseline (2 copies)
-#' - Positive values = gains (>2 copies)
-#' - Negative values = losses (<2 copies)
-#'
-#' **Requires bias correction first.** This function operates on the
-#' ratio-scale corrected matrices from [splat_BiasCorrection()], not the
-#' raw count matrices.
-#'
-#' @examples
-#' \dontrun{
-#' sp <- splat_processBam(bams, genome = "hg38", workers = 8)
-#' sp <- splat_BiasCorrection(sp)
-#' sp <- splat_VS(sp)
-#'
-#' # reads_vst is now available
-#' dim(sp$reads_vst)
-#'
-#' # Diploid bins should be near 0
-#' median(sp$reads_vst[sp$bin_coords$use_bin, 1], na.rm = TRUE)
-#' }
-#'
-#' @references
-#' Freeman MF and Tukey JW (1950) Transformations related to the angular and
-#' the square root. *The Annals of Mathematical Statistics* 21(4): 607-611.
-#'
+#' @param x A \code{splat} object after [splat_BiasCorrection()] (needs `reads_corrected`).
+#' @param transform "ft_counts" (default), "log2_ratio" or "ft_ratio" (older objects). See file header.
+#' @param center subtract the per-cell median of usable bins. Default TRUE.
+#' @param transform_overlaps also transform `overlaps_corrected` (only needed if you intend to
+#'   segment on overlaps; the default segmentation is reads-only). Default FALSE.
+#' @return the object with `reads_vst` (and optionally `overlaps_vst`), bins x cells.
 #' @export
-splat_VS <- function(x,
-                     center              = TRUE,
-                     transform_overlaps  = TRUE) {
-
+splat_VS <- function(x, transform = c("ft_counts", "log2_ratio", "ft_ratio"),
+                     center = TRUE, transform_overlaps = FALSE) {
   stopifnot(inherits(x, "splat"))
-
-  if (is.null(x$reads_corrected)) {
-    stop("No `reads_corrected` matrix found. ",
-         "Run splat_BiasCorrection() first.")
-  }
-
+  transform <- match.arg(transform)
+  if (is.null(x$reads_corrected)) stop("No `reads_corrected` matrix found. Run splat_BiasCorrection() first.")
   use_bin <- x$bin_coords$use_bin
-  if (is.null(use_bin)) {
-    stop("No `use_bin` column in bin_coords. ",
-         "Run splat_BiasCorrection() first.")
-  }
+  if (is.null(use_bin)) stop("No `use_bin` column in bin_coords. Run splat_BiasCorrection() first.")
+  message(sprintf("splat_VS: %s on %d cells...", transform, ncol(x$reads_corrected)))
 
-  nc <- ncol(x$reads_corrected)
-  message(sprintf("splat_VS: Freeman-Tukey transformation on %d cells...", nc))
+  x$reads_vst <- .vst_matrix(x$reads_corrected, x$reads, use_bin, transform, center)
+  if (transform_overlaps && !is.null(x$overlaps_corrected))
+    x$overlaps_vst <- .vst_matrix(x$overlaps_corrected, x$overlaps, use_bin, transform, center)
 
-  # ---- transform reads ------------------------------------------------------
-  x$reads_vst <- .ft_matrix(x$reads_corrected, use_bin, center)
-
-  # ---- transform overlaps ---------------------------------------------------
-  if (transform_overlaps && !is.null(x$overlaps_corrected)) {
-    x$overlaps_vst <- .ft_matrix(x$overlaps_corrected, use_bin, center)
-    message("  reads_vst and overlaps_vst created.")
-  } else {
-    message("  reads_vst created.")
-  }
-
-  # ---- store params ---------------------------------------------------------
-  x$params$variance_stabilize <- list(
-    center              = center,
-    transform_overlaps  = transform_overlaps,
-    timestamp           = Sys.time()
-  )
-
+  x$params$variance_stabilize <- list(transform = transform, center = center,
+                                      transform_overlaps = transform_overlaps, timestamp = Sys.time())
   x
 }
 
-
-#' Apply Freeman-Tukey transformation to a matrix, centering per column
-#'
-#' @param mat     Numeric matrix (bins × cells).
-#' @param use_bin Logical vector of usable bins.
-#' @param center  Logical. Subtract per-cell median of usable bins.
-#' @return Transformed matrix (same dimensions).
 #' @keywords internal
-.ft_matrix <- function(mat, use_bin, center) {
-  # FT(x) = sqrt(x) + sqrt(x + 1)
-  ft <- sqrt(mat) + sqrt(mat + 1)
-
-  if (center) {
-    # Subtract per-cell median of usable bins
-    for (j in seq_len(ncol(ft))) {
-      usable <- use_bin & !is.na(ft[, j])
-      if (sum(usable) >= 10L) {
-        med <- stats::median(ft[usable, j], na.rm = TRUE)
-        ft[, j] <- ft[, j] - med
-      }
-    }
+#' @noRd
+.vst_matrix <- function(ratio, raw, use_bin, transform, center) {
+  out <- matrix(NA_real_, nrow(ratio), ncol(ratio), dimnames = dimnames(ratio))
+  for (j in seq_len(ncol(ratio))) {
+    rj <- ratio[, j]; ok <- use_bin & is.finite(rj)
+    depth <- stats::median(raw[use_bin, j], na.rm = TRUE)      # raw reads per usable bin
+    v <- switch(transform,
+      ft_counts  = { cnt <- pmax(rj * depth, 0); sqrt(cnt) + sqrt(cnt + 1) },
+      log2_ratio = log2(pmax(rj, 0) + 0.5 / max(depth, 1)),
+      ft_ratio   = sqrt(pmax(rj, 0)) + sqrt(pmax(rj, 0) + 1))
+    v[!is.finite(v)] <- NA
+    if (center && sum(ok) >= 10L) v <- v - stats::median(v[ok], na.rm = TRUE)
+    out[, j] <- v
   }
-
-  round(ft, 6)
+  round(out, 6)
 }

@@ -62,7 +62,7 @@
               call. = FALSE)
     } else {
       message(n_unmatched, " bin(s) (", round(pct, 1),
-              "%) not in reference (centromeric/heterochromatic) — use_bin=FALSE.")
+              "%) not in reference (centromeric/heterochromatic) - use_bin=FALSE.")
     }
   }
 

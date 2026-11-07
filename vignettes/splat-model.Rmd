@@ -1,0 +1,90 @@
+---
+title: "splat: the model"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{splat: the model}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+## The overlap signal
+
+Tagmentation cuts each DNA molecule into fragments that tile it without overlapping. Two fragments
+from the same copy of a locus therefore never overlap; two fragments from different copies overlap
+as if placed independently. For a bin of length $L$ with $r$ fragments of mean length $t$, the
+number of fragment pairs that *could* overlap under independent placement is the pair exposure
+
+$$A = \frac{t\, r (r-1)}{L},$$
+
+and the expected number of overlapping pairs is
+
+$$E[h \mid r] = \beta_1 r + B\, A \left[1 - \frac{1-\alpha}{c}\right],$$
+
+where $c$ is the copy number. The bracket is the fraction of pairs that come from different copies;
+it rises from $\alpha$ at $c = 1$ to 1 as $c \to \infty$. The three constants are properties of a
+library (one preparation sequenced on one run):
+
+* $\alpha$ — the fraction of overlaps between a cell's own fragments and foreign templates
+  (ambient DNA, index hopping). With ambient fraction $f$, $\alpha \approx 2f$.
+* $B$ — the pair-production scale, 1 for independent uniform placement; unequal template
+  sampling raises it slightly.
+* $\beta_1$ — near-duplicate pairs per fragment: re-reads of one molecule whose coordinates differ
+  by a base or two, which survive duplicate marking and the shadow filter. Measured per cell from
+  the BAM (`cell_meta$beta1_cell`) as same-strand pairs with both ends within 2 bp minus the
+  opposite-strand chance baseline.
+
+## The likelihood
+
+Per cell, with segments $s$ of $n_s$ bins and length $D_s$:
+
+$$\ell(\lambda, c) = \sum_s \Big[\log \mathrm{NB}(r_s \mid \lambda c_s D_s,\ \phi n_s) + \log \mathrm{Poisson}(h_s \mid \beta_1 r_s + B A_s [1 - (1-\alpha)/c_s])\Big].$$
+
+$\lambda$ is the per-cell read rate per copy and base, $\phi$ the per-cell dispersion (method of
+moments within segments). The overlap term does not involve $\lambda$ and is computed once; for
+each $\lambda$ on a log grid the best integer $c_s$ per segment is found exactly, and the grid
+maximum gives the call. There is no ploidy prior: $\lambda$ is identified because the reads term
+is linear in $c$ while the overlap term is not.
+
+### Why the reads term uses raw counts
+
+The overlap term conditions on the fragments actually present in the bin; $A$ is a count of real
+pairs. GC correction therefore cannot be applied to the data. The GC-corrected track is used only to
+segment the genome.
+
+## Identifiability and calibration
+
+Given $\alpha$ the overlap ratio $k = h/A$ is monotone in $c$ and the copy number is identified.
+With $\alpha$ free there is an exact degeneracy, $(c, \alpha) \to (c/2, (1+\alpha)/2)$, so
+$\alpha$ cannot be estimated from a cell's own fit; it must come from cells whose copy number is
+known somewhere. Two known states give the ladder
+
+$$k_c = B\left[1 - \frac{1-\alpha}{c}\right]:\qquad k_1 = B\alpha,\quad k_2 = \tfrac{B(1+\alpha)}{2},$$
+
+so $B = 2k_2 - k_1$ and $\alpha = k_1 / B$, fitted as a Poisson regression with identity link and
+non-negative coefficients. A one-copy anchor measures $\alpha$ directly; a two-copy anchor alone
+measures $(1+\alpha)/2$ and needs $B$ assumed, which doubles every error — this is why a female
+sample without a one-copy region cannot be calibrated label-free.
+
+## Sensitivity
+
+An error $\delta$ in $\alpha$ shifts the expected overlap ratio at copy $c$ by $B\delta/c$, while
+the gap to the next state is $B(1-\alpha)/(c(c+1))$. A call flips when
+
+$$\delta \approx \frac{1-\alpha}{2(c+1)},$$
+
+i.e. about 0.2 at $c = 1$, 0.14 at $c = 2$ and 0.09 at $c = 4$: diploid cells are robust, tetraploid
+cells are where calibration accuracy matters. The direction is deterministic — $\alpha$ too low
+pushes calls up, too high pushes them down. $B$ enters about twice as strongly as $\alpha$
+($\partial\alpha/\partial B \approx -2$ on the ladder), and a $\beta_1$ of $10^{-3}$ acts like
+$\alpha + 0.04$. `splat_calibrate()` reports bootstrap standard errors for all three.
+
+## What the model does not do
+
+* The reads term assumes segment counts are negative binomial around $\lambda c_s D_s$; real
+  single-cell coverage carries a smooth per-cell field along the genome that this does not model,
+  and that field is the main source of calls that land one state too high in polyploid cells.
+* Ambient DNA also enters the reads: $E[r_s] = \lambda D_s[(1-f)c_s + f\bar c_s]$ with $\bar c_s$
+  the population profile. The uniform part is absorbed by $\lambda$; the differential part is small
+  and not modelled.
+* $\alpha$ varies between cells of one library; only one-X cells carry a per-cell estimate
+  (`alpha_cell`), and `runSplat(alpha = "cell")` can use it. The library value is the default.
