@@ -26,6 +26,7 @@ sp <- splat_segment(sp, method = "pcf")                                     # pe
 sp <- splat_calibrate(sp, anchor = "chrX")                                  # library constants alpha, B, beta1 from an anchor
 sp <- runSplat(sp)                                                          # integer copy number + DNA content per cell
 sp <- runClustering(sp)                                                     # subclones from copy-number profiles
+sp <- splat_replication(sp)                                                 # optional: replication score and S-phase flag (hg38, 500 kb)
 
 plot_heatmap(sp)                      # cells x genome, by cluster
 plot_cell(sp, cell_id = "cell_001")   # one cell: reads, overlap ratio, calls

@@ -1,0 +1,12 @@
+test_that("splat_replication scores a planted timing signal", {
+  sp <- readRDS(test_path("fixtures", "cells60.RDS"))
+  m <- splat:::.get_mask(sp); sp$bin_coords <- attr(m, "bin_coords")
+  bc <- sp$bin_coords; set.seed(1)
+  timing <- data.frame(chrom = bc$chrom, start = bc$start, timing = as.numeric(stats::filter(rnorm(nrow(bc)), rep(1 / 9, 9), circular = TRUE)))
+  sp$reads[, 1] <- round(sp$reads[, 1] * exp(1.5 * timing$timing))
+  out <- splat_replication(sp, timing = timing, min_reads = 1e4)
+  expect_true(all(c("rt_score", "s_phase") %in% names(out$cell_meta)))
+  expect_equal(which.max(out$cell_meta$rt_score), match(colnames(sp$reads)[1], out$cell_meta$cell_id))
+  expect_true(out$cell_meta$s_phase[match(colnames(sp$reads)[1], out$cell_meta$cell_id)])
+  expect_lt(mean(out$cell_meta$s_phase[-1], na.rm = TRUE), 0.1)
+})

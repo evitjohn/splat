@@ -11,3 +11,4 @@ src/Makevars
 *.Rproj
 inst/doc/
 .DS_Store
+tests/testthat/testthat-problems.rds

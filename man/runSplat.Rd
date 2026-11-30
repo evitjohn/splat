@@ -13,6 +13,12 @@ runSplat(
   n_profile = 800L,
   copies_range = c(0.8, 11),
   min_reads = 20000,
+  exposure = c("standard", "skew"),
+  skew_level = c("cell", "segment"),
+  skew_phi0 = NULL,
+  scale = c("overlap", "free"),
+  scale_window = 1.35,
+  ladder_penalty = c("states", "none"),
   keep_profile = FALSE,
   workers = 1L
 )
@@ -34,6 +40,37 @@ and called as round(r / (lambda L)).}
 \item{n_profile, copies_range}{lambda grid: n_profile log-spaced points over mean copies copies_range.}
 
 \item{min_reads}{cells with fewer masked reads are not fitted.}
+
+\item{exposure}{"standard": pair exposure A_s for the whole ladder (v0.4 model). "skew": the self part of
+the ladder is weighted per bin by g(rho_b) = rho_b (2 - rho_b), rho_b = expected/observed reads, which is the
+cross-copy pair count when reads in excess of (or short of) the expectation sit on one copy. Identical to
+"standard" when coverage follows the expectation; lowers the expected overlaps in bins with excess coverage.
+cell_meta$exposure_factor records sum(A_b g_b)/sum(A_b) per cell (1 = no adjustment).}
+
+\item{skew_level}{"cell" (default): the skew exposure factor is estimated once per cell from a standard first
+pass (E = sum_b A_b g_b / sum_b A_b with g from that pass's lambda and copy numbers) and applied uniformly to the
+self term of every segment, then the cell is refitted. "segment": per-segment sums of A_b g_b evaluated inside
+the profile likelihood for every lambda and state (slower, and noisier in the cells that need the correction).}
+
+\item{skew_phi0}{NB dispersion of a clean cell at this bin size, used by exposure = "skew" to separate ordinary
+count dispersion from skew. NULL: median per-cell phi of the calibration anchor cells (cell_meta$is_anchor),
+or the upper quartile of all cells' phi when there are no anchors.}
+
+\item{scale}{"overlap" (default): the lambda profile of each cell is restricted to mean copies within a factor
+scale_window of c_overlap = (1 - alpha) / (1 - k / B), the copy number implied by the cell's overall overlap
+ratio k = (sum h - beta1 sum r) / sum A (self exposure skew-weighted under exposure = "skew"). This fixes the
+scale of the integer ladder with the overlap evidence alone: the reads term cannot separate (lambda, c) from
+(lambda/2, 2c) and in noisy or low-depth cells prefers the finer ladder. "free": no restriction (v0.4.0 fit).
+cell_meta$c_overlap records the implied value for every fitted cell under either setting.}
+
+\item{scale_window}{half-width of the window on the log scale, as a factor (1.35: mean copies in
+\link{c_overlap / 1.35, c_overlap * 1.35}, which excludes the 1.5x and 2x alternatives).}
+
+\item{ladder_penalty}{"states" (default): the profile over lambda carries the log prior -S log(mean copies),
+S = number of segments, i.e. a uniform prior on each segment's integer state over the states reachable at that
+lambda. A finer ladder fits off-integer segment means better for free; this is the matching complexity cost
+(4 to 7 with 32 segments: 18 nats). "none": the v0.4.0 profile. cell_meta$log_lik is the data log-likelihood
+in either case.}
 
 \item{keep_profile}{store each cell's profile log-likelihood in sp$profiles (for diagnostics).}
 

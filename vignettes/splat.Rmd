@@ -83,9 +83,14 @@ sp$cn_calls[["cell_001"]]
 ```
 
 `runSplat()` finds, per cell, the read scale `lambda` and an integer copy number per segment by an
-exact profile likelihood over `lambda`. `dna_content` is the length-weighted autosomal mean copy
-number; bins deeper than `amp_ratio` times the cell's median are called separately as
-amplifications.
+exact profile likelihood over `lambda`. The reads term alone cannot tell `(lambda, c)` from
+`(lambda/2, 2c)`, and when segment means are noisy it prefers the finer ladder; the fit therefore
+(i) restricts `lambda` to mean copies within a factor `scale_window` (1.35) of `c_overlap`, the copy
+number implied by the cell's overall overlap ratio (`scale = "overlap"`), and (ii) carries the
+ladder complexity prior `-S log(mean copies)` on the profile (`ladder_penalty = "states"`).
+`scale = "free", ladder_penalty = "none"` gives the v0.4.0 profile. `cell_meta$c_overlap` is kept
+for every cell. `dna_content` is the length-weighted autosomal mean copy number; bins deeper than
+`amp_ratio` times the cell's median are called separately as amplifications.
 
 ## 5. Subclones and plots
 

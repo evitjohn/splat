@@ -113,9 +113,11 @@ splat_crossK <- function(sp, cells = NULL, max_cells = 100L, workers = 1L) {
   if (length(bams) < 2) stop("Need at least two cells.")
   p <- sp$params; chroms <- unique(as.character(sp$bin_coords$chrom)); L <- as.numeric(p$binsize)
   mm <- if (is.null(p$mate_mapq) || is.na(p$mate_mapq)) -1L else as.integer(p$mate_mapq)
-  one <- function(ch) pooled_cross_overlaps(bams, as.integer(p$binsize), as.integer(p$mapq), as.integer(p$max_isize), as.integer(p$tn5_trim),
-            as.integer(p$min_fragment_length), as.integer(p$max_fragment_length), ch, mm, as.integer(p$pair_window %||% 1000L),
-            as.integer(p$near_dup_window %||% 2L), isTRUE(p$near_dup_filter))[[ch]]
+  bam_names <- .build_chroms(p$genome %||% "hg38"); names(bam_names) <- .chrom_norm(bam_names)   # bin_coords are chr-prefixed; the BAM may not be
+  one <- function(ch) { bn <- unname(bam_names[.chrom_norm(ch)]); if (is.na(bn)) return(NULL)
+    pooled_cross_overlaps(bams, as.integer(p$binsize), as.integer(p$mapq), as.integer(p$max_isize), as.integer(p$tn5_trim),
+            as.integer(p$min_fragment_length), as.integer(p$max_fragment_length), bn, mm, as.integer(p$pair_window %||% 1000L),
+            as.integer(p$near_dup_window %||% 2L), isTRUE(p$near_dup_filter))[[bn]] }
   res <- if (workers > 1L) parallel::mclapply(chroms, one, mc.cores = workers) else lapply(chroms, one); names(res) <- chroms
   bc <- sp$bin_coords; for (v in c("cross_overlaps", "cross_sum_n", "cross_sum_n2", "cross_mean_t", "k_cross")) bc[[v]] <- NA_real_
   for (ch in chroms) { z <- res[[ch]]; if (is.null(z)) next; b <- which(as.character(bc$chrom) == ch)

@@ -10,7 +10,8 @@ splat_BiasCorrection(
   mappability_cutoff = 0.9,
   blacklist = TRUE,
   high_n_cutoff = 0.1,
-  hotspots = c("hg38", "none"),
+  hotspots = c("hg38", "data", "both", "none"),
+  kcross_cutoff = 1.5,
   span = 0.3,
   min_bins = 100L,
   correct_overlaps = TRUE,
@@ -28,7 +29,10 @@ splat_BiasCorrection(
 
 \item{high_n_cutoff}{bins with N-fraction above this are excluded. Default 0.1.}
 
-\item{hotspots}{"hg38" (fixed hotspot list) or "none". See \code{.splat_mask_bins()}.}
+\item{hotspots}{"hg38" (fixed hotspot list, hg38 only), "data" (bins with \code{k_cross} > \code{kcross_cutoff}, from
+\code{\link[=splat_crossK]{splat_crossK()}}; the only option with teeth for hg19), "both", or "none".}
+
+\item{kcross_cutoff}{hotspot threshold on k_cross for hotspots = "data" / "both". Default 1.5.}
 
 \item{span}{LOESS span for GC correction. Default 0.3.}
 

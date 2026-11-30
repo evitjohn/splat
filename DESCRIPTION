@@ -1,6 +1,6 @@
 Package: splat
 Title: Absolute Single-Cell Copy Number from Fragment Overlaps
-Version: 0.4.0
+Version: 0.4.2
 Authors@R: c(
     person("Evit", "John", email = "erjohn@mdanderson.org",
            role = c("aut", "cre")),

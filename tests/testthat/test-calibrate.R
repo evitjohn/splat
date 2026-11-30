@@ -37,3 +37,17 @@ test_that("too few anchors stops with the one-copy screen in the message", {
   s <- sp[, 1:12]
   expect_error(splat_calibrate(s, anchor = "chrX", half_split = FALSE, n_boot = 0, verbose = FALSE), "anchor cells")
 })
+
+test_that("hotspots = 'data' masks bins by k_cross and needs splat_crossK output", {
+  bc <- data.frame(chrom = c("chr1", "chr1", "chr1", "chrX", "chrY"), start = c(1, 1e6 + 1, 2e6 + 1, 1e7 + 1, 1e6 + 1),
+                   end = c(1e6, 2e6, 3e6, 1e7 + 1e6, 2e6), use_bin = TRUE)
+  expect_error(splat:::.splat_mask_bins(bc, "hg19", hotspots = "data"), "k_cross")
+  bc$k_cross <- c(1.0, 4.2, NA, 1.1, 1.0)
+  m <- splat:::.splat_mask_bins(bc, "hg19", hotspots = "data")
+  expect_equal(m$is_hotspot, c(FALSE, TRUE, FALSE, FALSE, FALSE))
+  expect_equal(m$splat_mask, c(TRUE, FALSE, TRUE, TRUE, FALSE))             # NA k_cross kept; chrY dropped
+  m2 <- splat:::.splat_mask_bins(bc, "hg19", hotspots = "data", kcross_cutoff = 5)
+  expect_false(any(m2$is_hotspot))
+  m3 <- splat:::.splat_mask_bins(bc, "hg19", hotspots = "none")
+  expect_false(any(m3$is_hotspot))
+})

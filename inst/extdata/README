@@ -9,3 +9,7 @@
 #
 # If no matching reference is found, splat_BiasCorrection() falls back
 # to computing GC from BSgenome (mappability/blacklist not available).
+
+NOTE (2026-11-14): the hg19 references shipped with mappability = 0 for every chrX and chrY bin (the track used to
+build them did not cover the sex chromosomes). Those values are now NA, so chrX/chrY bins are kept or dropped by
+N-content and blacklist only. Autosomes are unaffected. hg38 references carry real sex-chromosome mappability.

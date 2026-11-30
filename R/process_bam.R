@@ -56,7 +56,7 @@ bam_to_df <- function(bam_result) {
   if (length(bam_result) == 0L) return(NULL)
   rows <- lapply(names(bam_result), function(chrom) {
     x <- bam_result[[chrom]]; coords <- do.call(rbind, strsplit(x$bin_labels, ":", fixed = TRUE))
-    data.frame(chrom = chrom, bin_label = x$bin_labels, start = as.integer(coords[, 1]), end = as.integer(coords[, 2]),
+    data.frame(chrom = .chrom_norm(chrom), bin_label = x$bin_labels, start = as.integer(coords[, 1]), end = as.integer(coords[, 2]),
                read_counts = x$read_counts, overlaps = x$overlaps, max_overlaps = x$max_overlaps,
                mean_fragment_length = x$mean_fragment_length, t_eff = x$t_eff, shadow_counts = x$shadow_counts, chrlen = x$chrlen,
                near_dup_same = x$near_dup_same %||% 0L, near_dup_opp = x$near_dup_opp %||% 0L, near_dup_removed = x$near_dup_removed %||% 0L,

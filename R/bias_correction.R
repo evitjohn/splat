@@ -33,22 +33,29 @@ PAR_HG19 <- data.frame(start = c(60001, 154931044), end = c(2699520, 155260560))
 #'
 #' @param bc bin_coords data.frame with chrom, start, end, use_bin.
 #' @param genome "hg38" or "hg19".
-#' @param hotspots "hg38" (fixed list, applied only when genome == "hg38") or "none".
+#' @param hotspots "hg38" (fixed list, applied only when genome == "hg38"), "data" (bins whose cross-cell overlap
+#'   ratio `k_cross` from [splat_crossK()] exceeds `kcross_cutoff`), "both", or "none".
+#' @param kcross_cutoff k_cross above which a bin is a hotspot for hotspots = "data" / "both". Default 1.5
+#'   (independent cells give k_cross ~ 1.0-1.05; paralogous bins give 3-50).
 #' @param par mask the chrX pseudo-autosomal regions.
 #' @return bc with columns is_hotspot, is_par, splat_mask.
 #' @keywords internal
 #' @noRd
-.splat_mask_bins <- function(bc, genome = "hg38", hotspots = c("hg38", "none"), par = TRUE) {
+.splat_mask_bins <- function(bc, genome = "hg38", hotspots = c("hg38", "data", "both", "none"), kcross_cutoff = 1.5, par = TRUE) {
   hotspots <- match.arg(hotspots)
   if (is.null(bc$use_bin)) stop("bin_coords has no use_bin column; run splat_BiasCorrection() first.")
   chrom <- .chrom_norm(bc$chrom)
   m <- as.logical(bc$use_bin); m[is.na(m)] <- FALSE
   m <- m & chrom != "chrY"
   hot <- rep(FALSE, nrow(bc)); pr <- rep(FALSE, nrow(bc))
-  if (hotspots == "hg38" && genome == "hg38")
+  if (hotspots %in% c("hg38", "both") && genome == "hg38")
     for (i in seq_len(nrow(HOTSPOT_HG38)))
       hot <- hot | (chrom == HOTSPOT_HG38$chrom[i] & bc$end >= HOTSPOT_HG38$start[i] &
                     bc$start <= HOTSPOT_HG38$start[i] + HOTSPOT_HG38$width[i] - 1)
+  if (hotspots %in% c("data", "both")) {
+    if (is.null(bc$k_cross)) stop("hotspots = \"data\" needs bin_coords$k_cross: run splat_crossK() before splat_BiasCorrection().")
+    kc <- bc$k_cross; hot <- hot | (is.finite(kc) & kc > kcross_cutoff)
+  }
   if (par) { P <- if (genome == "hg19") PAR_HG19 else PAR_HG38
     for (i in seq_len(nrow(P))) pr <- pr | (chrom == "chrX" & bc$end >= P$start[i] & bc$start <= P$end[i]) }
   bc$is_hotspot <- hot; bc$is_par <- pr; bc$splat_mask <- m & !hot & !pr
@@ -73,7 +80,9 @@ PAR_HG19 <- data.frame(start = c(60001, 154931044), end = c(2699520, 155260560))
 #' @param mappability_cutoff bins with mean mappability below this are excluded. Default 0.9.
 #' @param blacklist exclude ENCODE blacklist bins. Default TRUE.
 #' @param high_n_cutoff bins with N-fraction above this are excluded. Default 0.1.
-#' @param hotspots "hg38" (fixed hotspot list) or "none". See `.splat_mask_bins()`.
+#' @param hotspots "hg38" (fixed hotspot list, hg38 only), "data" (bins with `k_cross` > `kcross_cutoff`, from
+#'   [splat_crossK()]; the only option with teeth for hg19), "both", or "none".
+#' @param kcross_cutoff hotspot threshold on k_cross for hotspots = "data" / "both". Default 1.5.
 #' @param span LOESS span for GC correction. Default 0.3.
 #' @param min_bins minimum usable bins per cell to fit LOESS. Default 100.
 #' @param correct_overlaps also correct the `overlaps` matrix. Default TRUE.
@@ -90,7 +99,8 @@ splat_BiasCorrection <- function(x,
                                   mappability_cutoff = 0.9,
                                   blacklist          = TRUE,
                                   high_n_cutoff      = 0.1,
-                                  hotspots           = c("hg38", "none"),
+                                  hotspots           = c("hg38", "data", "both", "none"),
+                                  kcross_cutoff      = 1.5,
                                   span               = 0.3,
                                   min_bins           = 100L,
                                   correct_overlaps   = TRUE,
@@ -122,7 +132,7 @@ splat_BiasCorrection <- function(x,
   message(sprintf("  %d usable bins, %d excluded (%.1f%%)", n_use, n_excl, 100 * n_excl / length(use_bin)))
 
   # ---- Step 1b: SPLAT mask (chrY, hotspots, PAR) on top of use_bin ----------
-  x$bin_coords <- .splat_mask_bins(x$bin_coords, genome = genome, hotspots = hotspots)
+  x$bin_coords <- .splat_mask_bins(x$bin_coords, genome = genome, hotspots = hotspots, kcross_cutoff = kcross_cutoff)
   message(sprintf("  splat_mask: %d bins (%d hotspot, %d PAR, chrY excluded)",
                   sum(x$bin_coords$splat_mask), sum(x$bin_coords$is_hotspot), sum(x$bin_coords$is_par)))
 
@@ -150,7 +160,7 @@ splat_BiasCorrection <- function(x,
 
   x$params$bias_correction <- list(
     genome = genome, mappability_cutoff = mappability_cutoff, blacklist = blacklist,
-    high_n_cutoff = high_n_cutoff, hotspots = hotspots, span = span, min_bins = min_bins,
+    high_n_cutoff = high_n_cutoff, hotspots = hotspots, kcross_cutoff = kcross_cutoff, span = span, min_bins = min_bins,
     correct_overlaps = correct_overlaps, n_usable_bins = n_use, n_mask_bins = sum(x$bin_coords$splat_mask),
     timestamp = Sys.time())
   message("splat_BiasCorrection: done.")

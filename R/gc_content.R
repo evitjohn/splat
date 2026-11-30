@@ -37,9 +37,10 @@
                                       high_n_cutoff) {
 
   # Build lookup key
-  key_bc  <- paste(as.character(bin_coords$chrom),
+  # chromosome names are matched with the chr prefix whatever the BAM used (hg19 BAMs are unprefixed)
+  key_bc  <- paste(.chrom_norm(bin_coords$chrom),
                    as.integer(bin_coords$start), sep = "_")
-  key_ref <- paste(as.character(ref$chrom),
+  key_ref <- paste(.chrom_norm(ref$chrom),
                    as.integer(ref$start), sep = "_")
 
   idx <- match(key_bc, key_ref)
