@@ -11,101 +11,279 @@ vignette: >
 knitr::opts_chunk$set(eval = FALSE)
 ```
 
+This vignette runs one library from BAM files to copy-number calls and explains what each step
+does and what it adds to the object. The calibration step has its own vignette,
+`vignette("splat-calibration")`; the likelihood is described in `vignette("splat-model")`.
+
 ## Input
 
-One BAM per cell: paired-end, coordinate-sorted, indexed, with duplicates marked. splat needs the
-fragment span between the two Tn5 insertion sites, so single-end data cannot be used
-(`splat_processBam()` stops on it). Libraries with PCR amplification are usable after duplicate
-marking; the overlap scale `B` absorbs the remaining unequal template sampling.
+- One BAM file per cell: paired-end, coordinate-sorted, indexed, duplicates marked. The file name
+  without extension becomes the cell id.
+- A tagmentation-based library without whole-genome amplification (ACT, DLP+, DNTR-seq and
+  similar). splat needs the span of each fragment between its two Tn5 cut sites, so single-end
+  data cannot be used; `splat_processBam()` stops on it.
+- One library per object: one preparation sequenced on one run. The calibration constants belong
+  to that unit. Process libraries separately, or split a combined object with `splat_subset()`.
+- hg38 (chromosome names with `chr`) or hg19 (without). Bias references are shipped for 100 kb,
+  250 kb, 500 kb and 1 Mb bins.
+
+## The pipeline at a glance
+
+| Step | Function | Adds to the object |
+|---|---|---|
+| 1 | `splat_processBam()` | `reads`, `overlaps`, `mean_fragment_length` (bins × cells); `cell_meta`; `bin_coords` |
+| 2 | `splat_crossK()` | `bin_coords$k_cross` |
+| 3 | `splat_BiasCorrection()` | `reads_corrected`; `bin_coords$use_bin`, `splat_mask`, `gc_content`, `mappability`, `arm` |
+| 4 | `splat_VS()` | `reads_vst` |
+| 5 | `splat_segment()` | `segment_id`, `segments` |
+| 6 | `splat_calibrate()` | `params$calibration`; per-cell QC columns in `cell_meta`; `pair_exposure` |
+| 7 | `runSplat()` | `copy_number`, `cn_calls`; call columns in `cell_meta` |
+| 8 | `runClustering()` | `cell_meta$cluster`, `cluster_profiles` |
 
 ## 1. Fragments and overlaps per bin
 
 ```{r}
 library(splat)
+
 bams <- list.files("bams/", "\\.bam$", full.names = TRUE)
-sp <- splat_processBam(bams, genome = "hg38", binsize = 1e6, workers = 8)
+sp   <- splat_processBam(bams, genome = "hg38", binsize = 1e6, workers = 8)
 ```
 
-For every bin and cell this records the fragment count, the number of overlapping fragment pairs,
-the mean fragment length and three QC quantities: shadow fragments removed, near-duplicate pairs
-(`near_dup_same`, `near_dup_opp` → `cell_meta$beta1_cell`) and fragments dropped because the mate
-mapped poorly (`mate_fail_frac`). Fragments are kept when read 1 and its mate both reach `mapq`,
-|TLEN| ≤ `max_isize`, and the trimmed length lies in `[min_fragment_length, max_fragment_length]`.
+Each properly paired read pair defines one fragment, from the leftmost to the rightmost aligned
+base. A fragment is kept when read 1 and its mate both reach `mapq` (30), the insert size is at
+most `max_isize` (600 bp), and its length after trimming lies between `min_fragment_length` and
+`max_fragment_length` (50 to 600 bp). Each end is trimmed by `tn5_trim` (10 bp), which removes
+the 9 bp that neighbouring fragments of one molecule share at a Tn5 cut site.
+
+For every bin and cell the function records:
+
+- `reads`: the number of fragments whose midpoint lies in the bin;
+- `overlaps`: the number of fragment pairs whose trimmed intervals intersect;
+- `mean_fragment_length`: the mean trimmed fragment length.
+
+Three artefact counts are kept as well. *Shadow fragments* (a same-strand fragment that shares a
+start or end with a longer one) are removed. *Near-duplicates* (same-strand pairs with both ends
+within 2 bp, which survive duplicate marking) are counted, with the opposite-strand count as the
+chance baseline; their rate per fragment is `cell_meta$beta1_cell`, the $\beta_1$ of the model.
+`cell_meta$mate_fail_frac` is the share of fragments dropped because the mate mapped poorly.
+
+Cells that fail (unreadable BAM, no fragments after filtering) are reported with a warning and
+left out. A frequent cause of "no fragments" is a `genome` that does not match the chromosome
+naming of the BAM.
 
 ```{r}
-sp <- splat_crossK(sp)
+sp <- splat_crossK(sp, workers = 8)
 ```
 
-`splat_crossK()` pools the fragments of up to 100 cells per bin and counts the overlaps *between*
-cells. Fragments of different cells are independent DNA copies, so this ratio is 1 for a
-well-behaved bin; bins far above 1 carry paralogous or otherwise over-represented sequence.
-`bin_coords$k_cross` is the per-bin result.
+`splat_crossK()` pools the fragments of up to 100 cells per bin and counts overlaps *between*
+cells. Fragments of different cells are independent DNA copies, so this ratio is 1 in a
+well-behaved bin. Bins far above 1 carry paralogous or otherwise over-represented sequence that
+would produce overlaps at any copy number. The result is `bin_coords$k_cross`. It needs the BAM
+paths stored in `cell_meta$bam_path`, so run it while the files are still in place.
 
-## 2. Bins and tracks
+## 2. Bins and read track
 
 ```{r}
-sp <- splat_BiasCorrection(sp)       # GC, mappability, blacklist -> use_bin; chrY, PAR, hotspots -> splat_mask
-sp <- splat_VS(sp)                   # Freeman-Tukey on GC-corrected counts -> reads_vst
-sp <- splat_segment(sp, method = "pcf")
+sp <- splat_BiasCorrection(sp)
+sp <- splat_VS(sp)
 ```
 
-The GC-corrected track is used for segmentation only; the likelihood in `runSplat()` works on the
-raw counts, because the overlap term counts realised fragment pairs. `splat_segment()` offers
-per-cell PCF (default), CBS (needs DNAcopy) and multiPCF (shared breakpoints within a group of
-cells, e.g. `groups = "cluster"` after a first clustering pass). No cell is dropped: a cell whose
-segmentation fails gets one segment per chromosome and `cell_meta$segmentation_fallback = TRUE`.
+`splat_BiasCorrection()` annotates bins with GC content, mappability and blacklist status, and
+sets two bin flags:
 
-## 3. Calibration
+- `use_bin`: passes mappability (at least 0.9), blacklist and N-content filters;
+- `splat_mask`: `use_bin` without chrY, the pseudoautosomal regions of chrX and overlap
+  hotspots. This is the set of bins used by calibration and calling.
+
+Hotspots come from a fixed list for hg38. For hg19 there is no list: use `hotspots = "data"`,
+which masks bins with `k_cross` above `kcross_cutoff` (1.5) from the previous step.
+
+It then fits a LOESS curve of read count on GC content per cell and writes the corrected ratio
+track `reads_corrected`. `splat_VS()` applies the Freeman-Tukey transform to obtain `reads_vst`.
+
+Both tracks are used **for segmentation only**. The likelihood in `runSplat()` works on raw
+counts, because the overlap term counts pairs among the fragments that were actually observed.
+
+## 3. Segmentation
 
 ```{r}
-sp <- splat_calibrate(sp, anchor = "chrX")
+sp <- splat_segment(sp, method = "pcf", workers = 8)
+```
+
+| `method` | What it does | Needs |
+|---|---|---|
+| `"pcf"` (default) | exact penalised least squares per cell; `gamma` (50) is the penalty per breakpoint, `kmin` (3) the shortest segment in bins | nothing |
+| `"cbs"` | circular binary segmentation per cell | DNAcopy |
+| `"multipcf"` | one set of breakpoints shared by all cells of a group | `groups` = a `cell_meta` column, for example `"cluster"` after a first pass |
+
+Before PCF, single-bin outliers are clipped against a 5-bin running median, so that real level
+shifts (deep deletions, high gains) are kept. Use `"multipcf"` only within a clone: applied to a
+mixed population it forces every cell onto the same breakpoints.
+
+No cell is dropped. A cell whose segmentation fails gets one segment per chromosome and
+`cell_meta$segmentation_fallback = TRUE`.
+
+## 4. Calibration
+
+```{r}
+sp <- splat_calibrate(sp, anchor = "chrX", half_split = FALSE)
 sp$params$calibration
 ```
 
-The overlap model has three library-level constants (see `vignette("splat-model")`). `alpha` and
-`B` are fitted from anchor cells whose copy number is known somewhere; `beta1` comes from the BAM.
-With `anchor = "chrX"` the anchors are found without labels: in a male sample the per-cell chrX
-overlap ratio is bimodal (one X vs two X), the valley separates the modes, and the one-X cells
-passing QC give the one-copy state while their modal autosomes give the two-copy state. Other
-anchors: `"regions"` (confirmed one-copy arms from `find_one_copy_regions()`), `"known"` (a table
-of cell, region, copy number) and `"external"` (a calibration from another library of the same
-protocol and sequencing run).
+The overlap model has three library constants: $\alpha$, $B$ and $\beta_1$. $\alpha$ and $B$
+are fitted from *anchor cells*, whose copy number is known somewhere in the genome. The right
+`anchor` depends on the sample:
 
-`cell_meta` gains per-cell QC: `k_X`, `kx_mode` (one-X / two-X / intermediate), `mapd`,
-`alpha_cell` (a per-cell α, one-X cells only) and `is_anchor`.
+| Sample | `anchor` |
+|---|---|
+| male, with cells that are not genome-doubled | `"chrX"`: found without labels |
+| cells known to be diploid (sorted, normal, cell line) | `"known"`; a female sample also needs `B_fixed` |
+| no one-X cells, but a clonal one-copy arm | `"regions"` |
+| none of these | `"external"`: borrowed from a library of the same protocol and run |
 
-## 4. Calls
+`vignette("splat-calibration")` gives the code for each route, its assumptions and the checks to
+run afterwards. Do not skip the checks: every call downstream depends on $\alpha$.
+
+The step also writes per-cell QC to `cell_meta`, whichever route is used:
+
+| Column | Meaning |
+|---|---|
+| `n_reads_masked` | fragments in masked bins |
+| `mapd` | median absolute pairwise difference of log2 depth between neighbouring bins: the noise of the cell |
+| `k_X`, `k_auto` | overlap ratio of chrX and of the autosomes |
+| `kx_mode` | `"oneX"`, `"twoX"` or `"intermediate"`, from the chrX overlap ratio |
+| `qc_pass`, `is_anchor` | passes the anchor QC; was used as an anchor |
+| `alpha_cell` | per-cell $\alpha$ (one-X cells only; reported, not used by default) |
+
+## 5. Calls
 
 ```{r}
-sp <- runSplat(sp)
-head(sp$cell_meta[, c("cell_id", "dna_content", "lambda", "k_X", "kx_mode")])
-sp$cn_calls[["cell_001"]]
+sp <- runSplat(sp, workers = 8)
 ```
 
-`runSplat()` finds, per cell, the read scale `lambda` and an integer copy number per segment by an
-exact profile likelihood over `lambda`. The reads term alone cannot tell `(lambda, c)` from
-`(lambda/2, 2c)`, and when segment means are noisy it prefers the finer ladder; the fit therefore
-(i) restricts `lambda` to mean copies within a factor `scale_window` (1.35) of `c_overlap`, the copy
-number implied by the cell's overall overlap ratio (`scale = "overlap"`), and (ii) carries the
-ladder complexity prior `-S log(mean copies)` on the profile (`ladder_penalty = "states"`).
-`scale = "free", ladder_penalty = "none"` gives the v0.4.0 profile. `cell_meta$c_overlap` is kept
-for every cell. `dna_content` is the length-weighted autosomal mean copy number; bins deeper than
-`amp_ratio` times the cell's median are called separately as amplifications.
+For each cell, `runSplat()` finds the read rate per copy, `lambda`, and an integer copy number
+per segment that together maximise the joint likelihood of the read counts and the overlap
+counts. The overlap term does not depend on `lambda`, so it is computed once; for each `lambda`
+on a grid the best integer state of every segment is found exactly, and the best grid point gives
+the call. Cells with fewer than `min_reads` (20,000) masked fragments are not fitted.
 
-## 5. Subclones and plots
+Bins deeper than `amp_ratio` (3) times the cell's median depth are set aside as amplifications
+and called afterwards from read depth alone, without an upper limit. All other segments take
+states from 0 to `c_max` (10).
+
+`runSplat()` has further options for the scale of the integer ladder (`scale`,
+`ladder_penalty`), for noisy cells (`exposure`) and for the variance of segment read counts
+(`reads_model`). They are described in `?runSplat`; the settings used are stored in
+`sp$params$call`.
+
+### Per cell
 
 ```{r}
-sp <- runClustering(sp)              # arm-level copy number, Ward.D2, recursive bisection
+cm <- sp$cell_meta
+head(cm[, c("cell_id", "dna_content", "c_overlap", "lambda", "n_segments", "mapd", "kx_mode")])
+```
+
+| Column | Meaning |
+|---|---|
+| `dna_content` | mean copy number over autosomal bins, amplified bins excluded |
+| `dna_content_with_amp` | the same with amplified bins included |
+| `c_overlap` | copy number implied by the cell's overall overlap ratio alone, without the read term |
+| `lambda`, `phi` | read rate per base and copy; dispersion of the read counts |
+| `log_lik`, `ll_reads`, `ll_overlaps` | maximised log-likelihood and its two parts |
+| `n_segments`, `n_amp_bins` | segments fitted; bins set aside as amplified |
+| `fallback_segments` | the cell was called on whole chromosomes |
+| `alpha_used`, `B_used`, `beta1_used` | the constants used for this cell |
+
+`dna_content` is DNA content, not ploidy. A diploid cell in G2 and a genome-doubled cell in G1
+both hold four copies of an unaltered autosome and both get 4.
+
+`dna_content` and `c_overlap` are two readings of the same quantity, the first from the full
+model and the second from overlaps only. They are weighted differently (`c_overlap` gives more
+weight to high-copy segments), so they need not be equal. With the default `scale = "overlap"`
+the call is kept within a factor `scale_window` (1.35) of `c_overlap`; a cell that sits at the
+edge of that window deserves a look with `plot_cell()`.
+
+### Per segment and per bin
+
+```{r}
+sp$cn_calls[["cell_001"]]         # one cell
+seg <- splat_segments_table(sp)   # all cells, long format
+sp$copy_number[1:5, 1:5]          # bins x cells
+```
+
+Each segment row holds its position, `n_bins`, `reads`, `overlaps`, `pair_exposure`, the called
+`copy_number`, the observed `overlap_ratio`, the `expected_overlaps` at the called state, and the
+two likelihood parts `ll_reads` and `ll_overlaps`, which show whether a call rests on read depth
+or on overlaps. Masked bins are `NA` in `copy_number`.
+
+### Which cells to trust
+
+There is no single filter, but these columns identify most problem cells:
+
+```{r}
+cm$flag_low_depth <- cm$n_reads_masked < 3e5
+cm$flag_noisy     <- cm$mapd > 0.4
+cm$flag_fallback  <- cm$fallback_segments %in% TRUE
+table(low_depth = cm$flag_low_depth, noisy = cm$flag_noisy)
+```
+
+- **Low depth.** Overlap evidence grows with the square of the fragment count, so shallow cells
+  lose the scale first.
+- **High MAPD.** Uneven coverage weakens the overlap signal; calls of four or more copies in
+  noisy cells are the least reliable.
+- **Replicating cells.** A cell in S phase has more copies of early-replicating regions. The
+  model has no state for that, and such cells are over-called. Flag them:
+
+```{r}
+sp <- splat_replication(sp)   # hg38 at 500 kb; otherwise pass a timing profile
+table(sp$cell_meta$s_phase)
+```
+
+`splat_replication()` scores how closely a cell's read depth follows a replication-timing
+profile (`cell_meta$rt_score`) and flags cells above `cutoff`. It does not change the calls. A
+profile is shipped for hg38 at 500 kb bins; for other genomes or bin sizes pass a data frame
+with `chrom`, `start` and `timing` as `timing`.
+
+## 6. Subclones and plots
+
+```{r}
+sp <- runClustering(sp)
 cluster_summary(sp)
+
 plot_heatmap(sp, file = "heatmap.png")
-plot_cell(sp, "cell_001")
+plot_cell(sp, cell_id = "cell_001")
+```
+
+`runClustering()` clusters cells on their arm-level copy number (Ward linkage, recursive
+bisection; a split is accepted when its mean silhouette is at least `split_silhouette`). Pass `k`
+for a fixed number of clusters. Cells below `min_reads` get `cluster = NA`.
+`cluster_summary()` gives the size, median DNA content and one-X share of each cluster.
+
+`plot_heatmap()` draws cells by genome, ordered by cluster (needs ComplexHeatmap).
+`plot_cell()` draws one cell in three panels: read depth, overlap ratio and called copy number.
+It is the quickest way to judge a call: in a correct call the overlap ratio of each segment sits
+at the level its copy number predicts.
+
+## Saving and exporting
+
+```{r}
+saveRDS(sp, "library1_sp.RDS")
+
+tidy <- as_tidy(sp)                    # long data frame: one row per bin and cell
+se   <- as_summarized_experiment(sp)   # needs SummarizedExperiment
 ```
 
 ## The object
 
-A `splat` object is a list of class `"splat"`. Bins × cells matrices: `reads`, `overlaps`,
-`max_overlaps`, `mean_fragment_length`, `t_eff`, `shadow_counts`, `near_dup_same`, `near_dup_opp`,
-then `reads_corrected`, `reads_vst`, `segment_id`, `pair_exposure`, `copy_number` as the pipeline
-adds them. `bin_coords` describes the bins (`use_bin`, `splat_mask`, `gc_content`, `mappability`,
-`k_cross`, …), `cell_meta` the cells, `params` every setting and the one-row `calibration`.
-`sp[, cells]` subsets cells; `as_tidy(sp)` gives a long data frame.
+A `splat` object is a list of class `"splat"`.
+
+- **Bins × cells matrices:** `reads`, `overlaps`, `max_overlaps`, `mean_fragment_length`,
+  `t_eff`, `shadow_counts`, `near_dup_same`, `near_dup_opp`; then `reads_corrected`,
+  `reads_vst`, `segment_id`, `pair_exposure` and `copy_number` as the pipeline adds them.
+- **`bin_coords`:** one row per bin (`chrom`, `start`, `end`, `use_bin`, `splat_mask`,
+  `gc_content`, `mappability`, `arm`, `k_cross`, ...).
+- **`cell_meta`:** one row per cell.
+- **`params`:** every setting, the one-row `calibration` and the `call` settings.
+
+`sp[, cells]` subsets cells by id or index. `filter_cells()` drops cells by read count and
+fragment length.

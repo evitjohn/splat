@@ -39,7 +39,8 @@ splat_segment(
 
 \item{kmin}{minimum segment length in bins for PCF (default 3).}
 
-\item{winsor}{winsorise the standardised track at +/- \code{winsor} MAD before PCF (default 3; NA = off).}
+\item{winsor}{winsorise single-bin outliers of the standardised track at +/- \code{winsor} noise SDs around a running
+median (5 bins, per chromosome) before PCF (default 3; NA = off).}
 
 \item{alpha, undo_SD, min_width}{CBS settings (DNAcopy::segment).}
 

@@ -16,9 +16,13 @@ runSplat(
   exposure = c("standard", "skew"),
   skew_level = c("cell", "segment"),
   skew_phi0 = NULL,
-  scale = c("overlap", "free"),
+  scale = c("overlap", "match", "free"),
   scale_window = 1.35,
+  scale_tol = 0.01,
+  zero_state = c("ambient", "strict"),
   ladder_penalty = c("states", "none"),
+  reads_model = c("nb", "re"),
+  tau = NULL,
   keep_profile = FALSE,
   workers = 1L
 )
@@ -66,11 +70,28 @@ cell_meta$c_overlap records the implied value for every fitted cell under either
 \item{scale_window}{half-width of the window on the log scale, as a factor (1.35: mean copies in
 \link{c_overlap / 1.35, c_overlap * 1.35}, which excludes the 1.5x and 2x alternatives).}
 
+\item{scale_tol}{with scale = "match": lambda is restricted to values whose calls reproduce the cell's overlap scale
+(exposure-weighted mean copies, sum A / sum (A / c)) to within scale_tol on the log scale of the closest achievable
+match; the full likelihood chooses among those. "match" also applies the scale_window restriction.}
+
+\item{zero_state}{"ambient" (default): a segment at 0 copies may hold stray reads (up to the ambient share of the
+mean depth) and any overlaps among them; "strict": a segment at 0 copies must have no reads (the earlier behaviour,
+under which a homozygous deletion with any reads is called 1 and distorts the cell's scale).}
+
 \item{ladder_penalty}{"states" (default): the profile over lambda carries the log prior -S log(mean copies),
 S = number of segments, i.e. a uniform prior on each segment's integer state over the states reachable at that
 lambda. A finer ladder fits off-integer segment means better for free; this is the matching complexity cost
 (4 to 7 with 32 segments: 18 nats). "none": the v0.4.0 profile. cell_meta$log_lik is the data log-likelihood
 in either case.}
+
+\item{reads_model}{"nb" (default): segment reads are NB around lambda c D. "re": each segment's mean carries a
+log-normal random effect with SD tau, integrated out. Coverage of real cells deviates from the integer level by
+a few percent over megabases; with "nb" a clean cell's small dispersion turns such a deviation into strong
+evidence for a finer ladder (4N cells called 5 or 6 while c_overlap says 4). cell_meta$ll_reads is the marginal
+reads log-likelihood under "re".}
+
+\item{tau}{SD of the segment effect for reads_model = "re". NULL: sp$params$calibration$tau if present, otherwise
+\code{\link[=splat_tau]{splat_tau()}} on the calibration anchor cells. Objects calibrated externally have no anchors and need a value.}
 
 \item{keep_profile}{store each cell's profile log-likelihood in sp$profiles (for diagnostics).}
 

@@ -34,7 +34,8 @@
 #'   "multipcf" the penalty per shared breakpoint is `gamma_multi * S / 2` for a group of S cells.
 #' @param gamma_multi multiPCF penalty scale (default 25; 10-50 tested).
 #' @param kmin minimum segment length in bins for PCF (default 3).
-#' @param winsor winsorise the standardised track at +/- `winsor` MAD before PCF (default 3; NA = off).
+#' @param winsor winsorise single-bin outliers of the standardised track at +/- `winsor` noise SDs around a running
+#'   median (5 bins, per chromosome) before PCF (default 3; NA = off).
 #' @param alpha,undo_SD,min_width CBS settings (DNAcopy::segment).
 #' @param consensus_method,proximity_bp how breakpoints from two tracks are merged
 #'   ("weighted" keeps all with a confidence flag; "intersection"; "union").
@@ -73,7 +74,7 @@ splat_segment <- function(sp, method = c("pcf", "cbs", "multipcf"),
     labels_all <- matrix(NA_integer_, nrow(bc), n)
     for (g in unique(grp)) {
       js <- which(grp == g); S <- length(js)
-      Y <- vapply(js, function(j) .seg_track(X1[, j], mask, winsor), numeric(nrow(bc)))
+      Y <- vapply(js, function(j) .seg_track(X1[, j], mask, winsor, chrom), numeric(nrow(bc)))
       if (is.null(dim(Y))) Y <- matrix(Y, ncol = 1)
       pen <- gamma_multi * S / 2
       lab <- rep(NA_integer_, nrow(bc)); off <- 0L
@@ -89,10 +90,10 @@ splat_segment <- function(sp, method = c("pcf", "cbs", "multipcf"),
   } else {
     one <- function(j) {
       tryCatch({
-        y1 <- .seg_track(X1[, j], mask, if (method == "pcf") winsor else NA)
+        y1 <- .seg_track(X1[, j], mask, if (method == "pcf") winsor else NA, chrom)
         lab <- .segment_track(y1, chrom, mask, chr_levels, bc, method, seg_params)
         if (!is.null(X2)) {
-          y2 <- .seg_track(X2[, j], mask, if (method == "pcf") winsor else NA)
+          y2 <- .seg_track(X2[, j], mask, if (method == "pcf") winsor else NA, chrom)
           lab2 <- .segment_track(y2, chrom, mask, chr_levels, bc, method, seg_params)
           lab <- .merge_tracks(lab, lab2, bc, chrom, mask, consensus_method, proximity_bp)
         }
@@ -123,7 +124,7 @@ splat_segment <- function(sp, method = c("pcf", "cbs", "multipcf"),
 
 #' Standardised track on masked bins (NA elsewhere), optionally winsorised at +/- w MAD.
 #' @noRd
-.seg_track <- function(v, mask, winsor) {
+.seg_track <- function(v, mask, winsor, chrom = NULL, k = 5L) {
   y <- as.numeric(v); y[!mask] <- NA; ok <- is.finite(y)
   if (sum(ok) < 10) return(y)
   # scale by the NOISE (MAD of first differences / sqrt 2), not by the spread of the values, which
@@ -131,7 +132,17 @@ splat_segment <- function(sp, method = c("pcf", "cbs", "multipcf"),
   m <- stats::median(y[ok]); s <- stats::mad(diff(y[ok])) / sqrt(2)
   if (!is.finite(s) || s == 0) s <- stats::sd(y[ok]); if (!is.finite(s) || s == 0) s <- 1
   y <- (y - m) / s
-  if (is.finite(winsor)) y <- pmin(pmax(y, -winsor), winsor)
+  # Winsorise single-bin outliers against a running median (per chromosome), not against the cell median: clipping
+  # around the cell median flattens every level more than `winsor` noise SDs away into one (deep losses with
+  # homozygous deletions, high gains with amplifications).
+  if (is.finite(winsor)) {
+    g <- if (is.null(chrom)) rep(1L, length(y)) else as.integer(factor(chrom))
+    for (ch in unique(g[ok])) {
+      b <- which(ok & g == ch); if (length(b) < k) next
+      med <- as.numeric(stats::runmed(y[b], k, endrule = "median"))
+      y[b] <- med + pmin(pmax(y[b] - med, -winsor), winsor)
+    }
+  }
   y
 }
 

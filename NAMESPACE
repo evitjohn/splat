@@ -20,6 +20,8 @@ export(splat_segment)
 export(splat_calibrate)
 export(runSplat)
 export(splat_segments_table)
+export(splat_tau)
+export(splat_replication)
 
 # QC helpers
 export(cell_stats)
@@ -52,4 +54,3 @@ export(nbins)
 S3method(nbins, splat)
 export(cell_ids)
 S3method(cell_ids, splat)
-export(splat_replication)

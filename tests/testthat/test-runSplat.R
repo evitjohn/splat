@@ -5,7 +5,7 @@ exp <- readRDS(test_path("fixtures", "cells60_expected.RDS"))
 test_that("runSplat reproduces the reference copy_number matrix and DNA content", {
   # the reference was produced by the v0.4.0 profile: free scale, no ladder penalty
   s <- splat_calibrate(sp, anchor = "chrX", library_id = "lib1", beta1 = 0.00102, half_split = FALSE, n_boot = 0, verbose = FALSE)
-  s <- runSplat(s, scale = "free", ladder_penalty = "none", workers = 1L)
+  s <- runSplat(s, scale = "free", ladder_penalty = "none", zero_state = "strict", workers = 1L)
   expect_identical(s$copy_number, exp$copy_number)
   expect_equal(s$cell_meta$dna_content, exp$dna_content)
   expect_equal(s$cell_meta$lambda, exp$lambda)
@@ -85,4 +85,47 @@ test_that("exposure = 'skew' runs, records exposure_factor, and leaves clean one
   expect_true(abs(median(cm1$exposure_factor[anchors]) - 1) < 0.03)
   # the standard run is untouched by the new argument
   expect_identical(s0$copy_number, runSplat(s, exposure = "standard", workers = 1L)$copy_number)
+})
+
+test_that("reads_model = 're' leaves the nb fit untouched, reduces to it as tau -> 0, and keeps one-X cells at 2", {
+  s <- splat_calibrate(sp, anchor = "chrX", library_id = "lib1", beta1 = 0.00102, half_split = FALSE, n_boot = 0, verbose = FALSE)
+  s_nb <- runSplat(s, workers = 1L)
+  expect_equal(s_nb$params$call$reads_model, "nb"); expect_true(is.na(s_nb$params$call$tau))
+  s_0 <- runSplat(s, reads_model = "re", tau = 1e-6, workers = 1L)
+  expect_identical(s_0$copy_number, s_nb$copy_number)
+  tt <- splat_tau(s); expect_true(is.finite(tt$tau) && tt$tau > 0 && tt$tau < 0.5); expect_gte(tt$n, 10)
+  s_re <- suppressMessages(runSplat(s, reads_model = "re", workers = 1L))
+  expect_equal(s_re$params$call$tau, tt$tau)
+  cm <- s_re$cell_meta; ok <- is.finite(cm$dna_content)
+  anc <- cm$is_anchor %in% TRUE & ok
+  expect_gte(sum(abs(cm$dna_content[anc] - 2) < 0.5), sum(abs(s_nb$cell_meta$dna_content[anc] - 2) < 0.5))
+  expect_lt(mean(abs(cm$dna_content[ok] - s_nb$cell_meta$dna_content[ok]) > 0.5), 0.1)
+  expect_error(runSplat(s, reads_model = "re", tau = -1, workers = 1L), "tau")
+})
+
+test_that("zero_state = 'ambient' calls near-empty segments 0 and scale = 'match' keeps anchors at 2", {
+  s <- splat_calibrate(sp, anchor = "chrX", library_id = "lib1", beta1 = 0.00102, half_split = FALSE, n_boot = 0, verbose = FALSE)
+  s0 <- runSplat(s, zero_state = "strict", workers = 1L); s1 <- runSplat(s, workers = 1L)
+  expect_equal(s1$params$call$zero_state, "ambient")
+  expect_false(any(s0$copy_number == 0, na.rm = TRUE))
+  seg <- do.call(rbind, s1$cn_calls); z <- seg[seg$copy_number == 0 & !seg$amplified, ]
+  expect_gt(nrow(z), 0)
+  med <- vapply(s1$cn_calls, function(x) stats::median(x$reads / x$n_bins), numeric(1))
+  expect_true(all(z$reads / z$n_bins < 0.15 * med[z$cell_id]))       # only segments with a small fraction of the cell's depth
+  expect_true(all(s1$cell_meta$log_lik >= s0$cell_meta$log_lik - 1e-6, na.rm = TRUE))
+  s2 <- runSplat(s, scale = "match", workers = 1L)
+  expect_equal(s2$params$call$scale, "match"); expect_equal(s2$params$call$scale_tol, 0.01)
+  cm <- s2$cell_meta; anc <- cm$is_anchor %in% TRUE & is.finite(cm$dna_content)
+  expect_gte(sum(abs(cm$dna_content[anc] - 2) < 0.25), sum(abs(s1$cell_meta$dna_content[anc] - 2) < 0.25) - 1)
+})
+
+test_that("splat_tau: the robust estimate ignores planted copy-number steps, the moment estimate does not", {
+  s <- splat_calibrate(sp, anchor = "chrX", library_id = "lib1", beta1 = 0.00102, half_split = FALSE, n_boot = 0, verbose = FALSE)
+  anc <- s$cell_meta$cell_id[s$cell_meta$is_anchor %in% TRUE]
+  t0 <- splat_tau(s, method = "robust")$tau; expect_identical(splat_tau(s)$method, "moment"); m0 <- splat_tau(s, method = "moment")$tau
+  expect_true(is.finite(t0) && is.finite(m0)); expect_lte(t0, m0 + 1e-8)
+  s2 <- s; b <- which(sub("^chr", "", as.character(s$bin_coords$chrom)) == "3")                  # a one-copy gain of chr3 in every anchor
+  s2$reads[b, anc] <- round(s$reads[b, anc] * 1.5)
+  t1 <- splat_tau(s2, method = "robust")$tau; m1 <- splat_tau(s2, method = "moment")$tau
+  expect_lt(abs(t1 - t0), 0.02); expect_gt(m1, m0 + 0.03)
 })

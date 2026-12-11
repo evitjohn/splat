@@ -1,0 +1,326 @@
+---
+title: "splat: calibrating a library"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{splat: calibrating a library}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(eval = FALSE)
+```
+
+`splat_calibrate()` estimates the three constants of the overlap model for one library. This
+vignette explains why they have to be estimated from cells of known copy number, which of the
+calibration routes fits which sample, what each route assumes, and how to check the result.
+
+## Why a calibration is needed
+
+For a bin with $r$ fragments, pair exposure $A$ and copy number $c$, the expected number of
+overlapping fragment pairs is
+
+$$E[h \mid r] = \beta_1 r + B\,A\left[1 - \frac{1-\alpha}{c}\right].$$
+
+| Constant | Meaning | Source |
+|---|---|---|
+| $\alpha$ | share of overlaps that does not depend on copy number (ambient DNA, index hopping) | fitted from anchor cells |
+| $B$ | pair-production scale; 1 for even, independent placement of fragments | fitted from anchor cells, or assumed |
+| $\beta_1$ | near-duplicate pairs per fragment | counted from the BAM |
+
+$\alpha$ cannot be left free in each cell's fit. The overlap ratio of a profile $c$ with $\alpha$
+is identical to that of the halved profile $c/2$ with $(1+\alpha)/2$, so a cell with only even
+copy numbers has two equally good answers. The value must come from places where the copy number
+is known: these are the *anchors*.
+
+The constants belong to a **library**: one preparation sequenced on one run. $\alpha$ depends on
+the ambient DNA of the preparation and on the index hopping of the flow cell, so two runs of the
+same cells can have different values. One splat object must hold one library. Split an object
+that holds several with `splat_subset()` and calibrate each part.
+
+## The ladder
+
+On bins of known copy number the overlap ratio $k_c = (h - \beta_1 r)/A$ takes one value per
+state:
+
+$$k_c = B\left[1 - \frac{1-\alpha}{c}\right], \qquad k_1 = B\alpha, \qquad k_2 = \frac{B(1+\alpha)}{2}.$$
+
+Two states give both constants: $B = 2k_2 - k_1$ and $\alpha = k_1/B$. One state gives one
+equation, so $B$ has to be assumed. The $k_c$ are fitted by Poisson regression with identity link
+and non-negative coefficients, with $\beta_1 r$ as a fixed offset. Standard errors come from a
+bootstrap over anchor cells (`n_boot`, default 200).
+
+All routes below are the same fit. They differ only in how the anchor cells and their known
+states are chosen.
+
+## Which route
+
+1. **Male sample with cells that are not genome-doubled:** `anchor = "chrX"`. No labels needed.
+2. **You know which cells are diploid** (sorted diploid peak, normal cells, a diploid cell line):
+   `anchor = "known"`. Male cells give two states; female cells give one and need `B_fixed`.
+3. **No one-X cells, but a clonal one-copy arm** (LOH or monosomy, any sex):
+   `anchor = "regions"`.
+4. **None of these:** `anchor = "external"`, with the calibration of another library of the same
+   protocol and sequencing run.
+
+Prefer the routes in this order. Routes 1 to 3 measure the library itself; route 4 does not.
+
+## Route 1: chrX, without labels
+
+```{r}
+sp <- splat_calibrate(sp, anchor = "chrX", half_split = FALSE)
+```
+
+In a male sample, a cell that is not genome-doubled has one X chromosome and two copies of most
+autosomes. Its chrX overlap ratio $k_X$ is near $B\alpha$; a genome-doubled cell, with two X
+chromosomes, is near $B(1+\alpha)/2$. Across cells $k_X$ is therefore bimodal, and the valley of
+its density (`kx_threshold()`) separates the two groups without any label.
+
+- **Anchor cells:** cells in the one-X mode that pass QC (`min_reads` masked reads, default
+  $3 \times 10^5$; MAPD at most `max_mapd`, default 0.25).
+- **One-copy state:** the masked chrX bins of the anchor cells. The pseudoautosomal regions are
+  masked.
+- **Two-copy state:** the *modal autosomes* of each anchor cell: chromosomes whose overlap ratio
+  lies within `k_tol` (0.08) of the cell's median chromosome ratio. This drops whole-chromosome
+  gains and losses.
+
+Look at the $k_X$ distribution before trusting the split:
+
+```{r}
+cm <- sp$cell_meta
+hist(cm$k_X[cm$n_reads_masked >= 2e5], breaks = 60, xlab = "chrX overlap ratio", main = "")
+abline(v = sp$params$calibration$kx_threshold, lty = 2)
+table(cm$kx_mode, cm$is_anchor)
+```
+
+`kx_mode` is `"oneX"` below the threshold, `"twoX"` above 0.38 and `"intermediate"` between.
+
+**When it fails.** With fewer than 10 anchor cells, or no valley, the function stops. The usual
+reasons are a female sample, a sample in which every cell is genome-doubled, or QC thresholds
+that are too strict for the depth of the library. The error message lists the top candidates of
+the one-copy screen, which is the starting point for route 3.
+
+**Assumption to keep in mind.** The modal autosomal state of the anchor cells must be two copies.
+In a male sample where the one-X cells are tumour cells with a mostly three-copy genome, the
+"two-copy" state is wrong and $B$ comes out well above 1. `splat_calibrate()` warns when $B$ is
+outside 0.93 to 1.08.
+
+## Route 2: cells of known state
+
+Use this when you know which cells are diploid: a sorted diploid fraction, normal cells within a
+tumour sample, or a diploid cell line. `anchors` is a data frame with one row per cell and
+region:
+
+| Column | Content |
+|---|---|
+| `cell_id` | a column name of `sp$reads` |
+| `region` | `"chrX"`, a chromosome (`"chr13"`), an arm (`"chr9p"`), `"autosomes"` (all masked autosomal bins) or `"autosomes_modal"` (the modal autosomes of that cell, as in route 1) |
+| `copy_number` | the known copy number of that region in that cell |
+
+Unlike route 1, this route applies no QC to the cells you declare. Filter them first:
+
+```{r}
+cs      <- cell_stats(sp, mask = sp$bin_coords$splat_mask)
+diploid <- intersect(my_diploid_cells, cs$cell_id[cs$n_reads_masked >= 3e5 & cs$mapd <= 0.25])
+```
+
+### Male cells: two states
+
+```{r}
+anchors <- rbind(data.frame(cell_id = diploid, region = "chrX",            copy_number = 1),
+                 data.frame(cell_id = diploid, region = "autosomes_modal", copy_number = 2))
+sp      <- splat_calibrate(sp, anchor = "known", anchors = anchors)
+```
+
+This is the fit of route 1 on cells you chose. On the same cells the two routes give the same
+$\alpha$ and $B$. Use `"autosomes_modal"` rather than `"autosomes"` unless the cells are known to
+have no whole-chromosome changes.
+
+A sorted gate is not a guarantee. A diploid gate can hold cells in early S phase and occasional
+doublets, and a male "diploid" cell that has lost or gained an X is not at one copy on chrX. To
+guard against this, keep only declared cells that are also in the one-X mode:
+
+```{r}
+thr     <- as.numeric(kx_threshold(cs$k_X[cs$n_reads_masked >= 2e5]))
+diploid <- intersect(diploid, cs$cell_id[cs$k_X < thr])
+```
+
+### Female cells: one state, B assumed
+
+```{r}
+anchors <- data.frame(cell_id = diploid, region = "autosomes_modal", copy_number = 2)
+sp      <- splat_calibrate(sp, anchor = "known", anchors = anchors, B_fixed = 1)
+```
+
+A female diploid cell has no one-copy region, so the anchors give $k_2$ only and
+$\alpha = 2k_2/B - 1$. $B$ is not estimated. An error in the assumed $B$ passes to $\alpha$ with
+slope $-(1+\alpha)/B$, close to $-1$: on the package's test cells, `B_fixed` of 0.97, 1.00 and
+1.03 gives $\alpha$ of 0.091, 0.058 and 0.027. The reported standard error of $\alpha$ does not
+include this.
+
+Two ways to reduce the risk:
+
+- If male libraries of the same protocol and batch exist, consider their fitted $B$ as
+  `B_fixed` instead of 1.
+- Rerun with `B_fixed` at 0.97 and 1.03 and check how many calls change (see "Checking a
+  calibration").
+
+### Other declared states
+
+Any set of states works, as long as at least two distinct copy numbers are present (or `B_fixed`
+is given). For example, a tetraploid G1 fraction declared at `"autosomes_modal"` = 4 together
+with a diploid fraction at 2:
+
+```{r}
+anchors <- rbind(data.frame(cell_id = diploid,    region = "autosomes_modal", copy_number = 2),
+                 data.frame(cell_id = tetraploid, region = "autosomes_modal", copy_number = 4))
+sp      <- splat_calibrate(sp, anchor = "known", anchors = anchors)
+sp$params$calibration_states   # fitted overlap ratio per declared state
+```
+
+The states 2 and 4 are closer on the ladder than 1 and 2 ($k_4 - k_2 = B(1-\alpha)/4$ against
+$k_2 - k_1 = B(1-\alpha)/2$), so this pair gives larger standard errors than a one-copy anchor.
+
+## Route 3: one-copy regions
+
+For samples with no one-X cells (female, or male and fully genome-doubled) in which the tumour
+carries a clonal one-copy arm. First screen for candidates:
+
+```{r}
+scr <- find_one_copy_regions(sp)
+summarise_one_copy_regions(scr, n_cells = ncol(sp$reads))
+```
+
+The screen flags, per cell, chromosome arms with relative depth below 0.65 of the cell's modal
+depth **and** an overlap ratio below 0.25. `summarise_one_copy_regions()` counts how many cells
+carry each arm. In a male sample chrXp and chrXq lead the list; ignore them here.
+
+The screen proposes; you decide. Before using an arm, confirm that it is a real one-copy region:
+it should be recurrent across many cells, form a coherent event on `plot_heatmap()` or
+`plot_cell()`, and ideally be a known event of the tumour type (for example loss of chromosome 10
+in glioblastoma). Then:
+
+```{r}
+sp <- splat_calibrate(sp, anchor = "regions", regions = c("chr10p", "chr10q"), half_split = FALSE)
+```
+
+- **Anchor cells:** QC-passing cells in which the screen flags one of the `regions`.
+- **States:** the flagged region = 1; the cell's modal autosomes, excluding the listed regions,
+  = 2.
+
+**Assumptions.** The arm is at exactly one copy in the flagged cells, and their modal autosomal
+state is two. In a genome-doubled clone an arm at "half depth" is at two copies out of four, not
+one: its overlap ratio is then near 0.5 and the screen's `k_max` rejects it, which is the
+intended behaviour. Do not raise `k_max` to obtain anchors.
+
+## Route 4: a borrowed calibration
+
+```{r}
+sp_female <- splat_calibrate(sp_female, anchor = "external", calib = sp_male$params$calibration)
+
+# or with values typed in
+sp_female <- splat_calibrate(sp_female, anchor = "external", calib = list(alpha = 0.07, B = 1.00))
+```
+
+Nothing is fitted. `calib` needs `alpha` and `B`; `beta1` is still taken from the library's own
+BAM-level count when it exists. The row is flagged `external = TRUE`.
+
+$B$ is expected to differ little between libraries of one protocol. $\alpha$ is not: it follows
+the ambient DNA of the preparation and the sequencing run. Borrow only from a library of the same protocol
+**and** the same run, and treat calls at four or more copies with caution.
+
+An externally calibrated object has no anchor cells. Functions that use them need a value passed
+in: `runSplat(reads_model = "re")` needs `tau`, and `splat_tau()` needs `cells`.
+
+## The near-duplicate rate
+
+$\beta_1$ is not fitted from bin counts, because within one cell $r$ and $A \propto r^2$ are
+nearly collinear and $\beta_1$ trades off against $k_1$. In order of preference:
+
+1. `splat_processBam()` counts, per cell, same-strand fragment pairs with both ends within 2 bp,
+   minus the opposite-strand count as the chance baseline: `cell_meta$beta1_cell`. The library
+   value is the read-weighted mean, and `runSplat()` uses each cell's own value. This is the
+   normal case and needs no argument.
+2. `beta1 = <number>` for objects without that count.
+3. Otherwise 0, with a message; $\alpha$ then absorbs the near-duplicates.
+
+`beta1 = "free"` fits it from the chrX anchor bins anyway and flags the result
+`fitted_from_bins`. It is there for diagnosis (`beta1_profile()`, `depth_check()`), not for
+routine use.
+
+## Arguments that matter
+
+| Argument | Default | Note |
+|---|---|---|
+| `half_split` | `TRUE` | Anchors come from a seeded random half of the cells, so that the other half is untouched by calibration. Useful for validation. For routine use set `FALSE` to use every eligible cell. Applies to `"chrX"` and `"regions"`. |
+| `min_reads`, `max_mapd` | `3e5`, `0.25` | QC for anchor cells. Lower `min_reads` for shallow libraries rather than giving up on route 1. |
+| `k_tol` | `0.08` | Width of the modal-autosome rule. |
+| `amp_ratio` | `3` | Bins deeper than 3 times the cell's median are left out as amplified. |
+| `n_boot`, `seed` | `200`, fixed | Bootstrap over anchor cells for the standard errors. `n_boot = 0` skips it. |
+| `B_fixed` | `NULL` | Required when only one state is declared. |
+
+## Reading the result
+
+```{r}
+sp$params$calibration
+```
+
+| Column | Meaning |
+|---|---|
+| `alpha`, `B`, `beta1` | the library constants used by `runSplat()` |
+| `se_alpha`, `se_B` | bootstrap standard errors (not available for `"external"`; 0 for a fixed `B`) |
+| `n_anchor`, `n_rows` | anchor cells and anchor bins in the fit |
+| `k1`, `k2` | fitted overlap ratios at one and two copies |
+| `method`, `states` | which fit was used and on which copy-number states |
+| `beta1_source` | `fragment_level_mean`, `fixed_user_value`, `default_zero`, `external` or `fitted_from_bins` |
+| `alpha_cell_sd` | spread of the per-cell $\alpha$ among anchor cells |
+| `kx_threshold`, `kx_mode_found` | the valley of the $k_X$ distribution and whether two modes were found |
+
+`cell_meta` gains per-cell statistics: `k_X`, `kx_mode`, `k_auto`, `k_auto_modal`, `mapd`,
+`qc_pass`, `is_anchor`, and for one-X cells `alpha_cell` and `B_cell`. The per-cell values are
+reported, not used: `runSplat()` takes the library $\alpha$ unless `alpha = "cell"` is set.
+
+## Checking a calibration
+
+**1. The values are plausible.** $B$ within a few percent of 1. $\alpha$ well below 0.4: above
+that the ladder is too flat to separate states beyond about four copies, and the function warns.
+Standard error of $\alpha$ around 0.01 or below, from at least a few tens of anchor cells.
+
+**2. The anchors are what you think.** Plot a few with `plot_cell()`. After calling, their
+overlap-only copy number should sit at 2:
+
+```{r}
+sp <- runSplat(sp)
+cm <- sp$cell_meta
+summary(cm$c_overlap[cm$is_anchor])
+summary(cm$dna_content[cm$is_anchor])
+```
+
+**3. Routes agree.** Where two routes are possible (for example `"chrX"` and `"regions"` in a
+male tumour with a clonal loss), run both and compare $\alpha$ and $B$. A difference in $\alpha$
+of more than a few hundredths means one set of anchors is not at the declared state.
+
+**4. The calls are stable.** $\alpha$ too low pushes calls up, too high pushes them down, and
+the effect grows with copy number: a shift of about $(1-\alpha)/(2(c+1))$ in $\alpha$ flips a
+call at $c$ copies, which is 0.14 at two copies and 0.09 at four. For a route with an assumed
+quantity, rerun the calls over its plausible range and count the cells that change:
+
+```{r}
+dna <- list()
+for (b in c(0.97, 1.00, 1.03)) {
+  s   <- splat_calibrate(sp, anchor = "known", anchors = anchors, B_fixed = b, n_boot = 0, verbose = FALSE)
+  s   <- runSplat(s, workers = 8)
+  dna[[as.character(b)]] <- s$cell_meta$dna_content
+}; rm(b, s)
+mean(abs(dna[["0.97"]] - dna[["1.03"]]) > 0.5, na.rm = TRUE)
+```
+
+## Summary
+
+| Route | Needs | Estimates | Main risk |
+|---|---|---|---|
+| `"chrX"` | male sample with one-X cells | $\alpha$, $B$ | one-X cells whose modal autosomal state is not two |
+| `"known"`, male | declared diploid cells | $\alpha$, $B$ | mislabelled cells (S phase, doublets) |
+| `"known"`, female | declared diploid cells, `B_fixed` | $\alpha$ | the assumed $B$ |
+| `"regions"` | a confirmed clonal one-copy arm | $\alpha$, $B$ | an arm that is not at one copy |
+| `"external"` | a library of the same protocol and run | nothing | $\alpha$ differs between libraries and runs |
